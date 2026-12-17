@@ -229,3 +229,10 @@ input[type="email"] { font: inherit; font-size: 16px; color: var(--ink); backgro
 .list li.acc .grow-txt { flex: 1 1 100%; }
 .list li.acc .w-date { flex: 1 1 120px; }
 .tile > a span { hyphens: auto; }
+
+/* Ämtchen */
+.score { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.scorebox { font: inherit; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.scorebox.on { border-color: var(--accent); background: var(--accent-soft); }
+.scorebox .big { font-family: var(--font-head); font-size: 1.8rem; font-weight: 700; line-height: 1.1; }
+.list li > svg { flex: none; color: var(--muted); }

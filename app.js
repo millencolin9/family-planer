@@ -32,6 +32,10 @@ const ICONS = {
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
   eyeoff: '<path d="M3 3l18 18M10 6a9 9 0 0 1 2-.5C18 5.5 21.5 12 21.5 12a14 14 0 0 1-3 3.6M6.4 7.4A14 14 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 3.2-.6"/>',
+  star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
+  cake: '<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2zM4 15.5c2 1.3 3.5 1.3 5.3 0 1.8 1.3 3.6 1.3 5.4 0 1.8 1.3 3.3 1.3 5.3 0M12 11V7.5M12 3.5c-1 1.2-1 2.4 0 3 1-.6 1-1.8 0-3z"/>',
+  heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
+  doc: '<path d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/>',
 };
 function icon(n) {
@@ -178,10 +182,12 @@ const memberName = (id) => members.find((m) => m.id === id)?.name || '';
 async function viewStart() {
   chrome('Familienplaner', false);
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const [openTodos, meal] = await Promise.all([
+  const [openTodos, meal, bdays] = await Promise.all([
     q(sb.from('todos').select('id', { count: 'exact', head: false }).eq('done', false)),
     q(sb.from('meals').select('text').eq('day', ymd(today)).maybeSingle()),
+    loadBirthdays().catch(() => []),
   ]);
+  const soon = upcoming(bdays, 14);
   let todayBox;
   try {
     week = mondayOf(today); await loadEvents();
@@ -191,17 +197,20 @@ async function viewStart() {
     if (!(err instanceof NeedGoogle)) throw err;
     todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: connectGoogle }, icon('cal'), 'Google Kalender verbinden'));
   }
-  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : tile(t)));
+  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : tile(t)));
   main.replaceChildren(h('div', { class: 'stack' },
     tiles,
     h('section', { class: 'card' },
       h('header', {}, h('h2', { text: 'Heute' }), h('a', { class: 'sub', href: '#kalender', text: 'Woche und neuer Termin' })),
       todayBox,
-      h('p', { class: 'sub' }, icon('food'), ' Essen: ', h('strong', { text: meal?.text || 'noch offen' })))));
+      h('p', { class: 'sub' }, icon('food'), ' Essen: ', h('strong', { text: meal?.text || 'noch offen' }))),
+    soon.length ? h('section', { class: 'card' },
+      h('header', {}, h('h2', { text: 'Demnächst' }), h('a', { class: 'sub', href: '#geburtstage', text: 'Alle Geburtstage' })),
+      h('ul', { class: 'list' }, soon.map((x) => bdRow(x)))) : null));
 }
 
 /* ---------- Kacheln ---------- */
-function allTiles(openCount) {
+function allTiles(openCount, soonCount) {
   const t = [
     { key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal', primary: true },
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
@@ -210,6 +219,9 @@ function allTiles(openCount) {
     { key: 'essen', label: 'Essen', route: 'essen', ic: 'food' },
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
     { key: 'nummern', label: 'Nummern', route: 'nummern', ic: 'phone' },
+    { key: 'aemtchen', label: 'Ämtchen', route: 'aemtchen', ic: 'star' },
+    { key: 'geburtstage', label: 'Geburtstage', route: 'geburtstage', ic: 'cake', badge: soonCount || null },
+    adult() ? { key: 'dokumente', label: 'Dokumente', route: 'dokumente', ic: 'doc' } : null,
     { key: 'wetter', label: 'Wetter', ic: 'sun' },
     { key: 'gcal', label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' },
     ...links.map((l) => ({ key: 'link-' + l.id, cls: 'link', label: l.label, href: l.url, ic: 'link' })),
@@ -217,8 +229,8 @@ function allTiles(openCount) {
   ].filter(Boolean);
   return t;
 }
-function orderedTiles(openCount) {
-  const t = allTiles(openCount), order = prefs.tiles?.order || [], hidden = prefs.tiles?.hidden || [];
+function orderedTiles(openCount, soonCount) {
+  const t = allTiles(openCount, soonCount), order = prefs.tiles?.order || [], hidden = prefs.tiles?.hidden || [];
   const pos = (k) => { const i = order.indexOf(k); return i < 0 ? 1000 + t.findIndex((x) => x.key === k) : i; };
   return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
 }
@@ -541,6 +553,155 @@ async function viewStundenplan() {
   }
 }
 
+/* ---------- Ämtchen ---------- */
+let choreKid = 0;
+async function viewAemtchen() {
+  chrome('Ämtchen', true);
+  const kids = members.filter((m) => m.is_kid);
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Ämtchen' }), h('p', { class: 'sub', text: 'Abhaken bringt Punkte' })));
+  main.replaceChildren(card);
+  if (!kids.length) { card.append(h('p', { class: 'empty', text: 'Noch kein Kind markiert.' })); return; }
+  if (!kids.some((k) => k.id === choreKid)) choreKid = (kids.find((k) => k.id === me.member_id) || kids[0]).id;
+  const today = ymd(new Date()), mon = ymd(mondayOf(new Date()));
+  const [chores, done] = await Promise.all([
+    q(sb.from('chores').select('*').eq('active', true).order('freq').order('id')),
+    q(sb.from('chore_done').select('id,chore_id,member_id,done_on,points'))]);
+  const sum = (id, from) => done.filter((d) => d.member_id === id && (!from || d.done_on >= from)).reduce((n, d) => n + d.points, 0);
+  card.append(h('div', { class: 'score' }, kids.map((k) => h('button', { class: 'scorebox' + (k.id === choreKid ? ' on' : ''), type: 'button', onclick: () => { choreKid = k.id; render(); } },
+    h('strong', { text: k.name }), h('span', { class: 'big', text: String(sum(k.id, mon)) }), h('span', { class: 'meta', text: `Punkte diese Woche · ${sum(k.id)} gesamt` })))));
+  const mine = chores.filter((c) => c.member_id === choreKid);
+  const canTick = adult() || choreKid === me.member_id;
+  const row = (c) => {
+    const hit = done.find((d) => d.chore_id === c.id && (c.freq === 'tag' ? d.done_on === today : d.done_on >= mon));
+    const cb = h('input', { type: 'checkbox', 'aria-label': c.title + (hit ? ' wieder öffnen' : ' abhaken') });
+    cb.checked = !!hit; cb.disabled = !canTick;
+    cb.onchange = () => act(hit ? sb.from('chore_done').delete().eq('id', hit.id) : sb.from('chore_done').insert({ chore_id: c.id, member_id: c.member_id, done_on: today, points: c.points }), hit ? null : `+${c.points} ${c.points === 1 ? 'Punkt' : 'Punkte'}`);
+    return h('li', { class: hit ? 'done' : '' }, cb,
+      h('div', { class: 'grow-txt' }, h('strong', { text: c.title }), h('span', { class: 'meta', text: c.freq === 'tag' ? 'jeden Tag' : 'einmal pro Woche' })),
+      h('span', { class: 'chip', text: `${c.points} P.` }),
+      adult() && h('button', { class: 'iconbtn del', type: 'button', 'aria-label': c.title + ' entfernen', onclick: () => act(sb.from('chores').update({ active: false }).eq('id', c.id)) }, icon('x')));
+  };
+  for (const [f, label] of [['tag', 'Täglich'], ['woche', 'Diese Woche']]) {
+    const list = mine.filter((c) => c.freq === f); if (!list.length) continue;
+    card.append(h('p', { class: 'grp', text: label }), h('ul', { class: 'list' }, list.map(row)));
+  }
+  if (!mine.length) card.append(h('p', { class: 'empty', text: adult() ? 'Noch keine Ämtchen. Trage unten das erste ein.' : 'Für dich ist noch nichts eingetragen.' }));
+  if (adult()) {
+    const title = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. Geschirrspüler ausräumen' });
+    const who = h('select', {}, kids.map((k) => h('option', { value: String(k.id), text: k.name })));
+    who.value = String(choreKid);
+    const pts = h('input', { type: 'number', min: 0, max: 100, value: 1, inputmode: 'numeric' });
+    const freq = h('select', {}, h('option', { value: 'tag', text: 'täglich' }), h('option', { value: 'woche', text: 'wöchentlich' }));
+    const form = h('form', { class: 'row' }, lab('Ämtchen', title, 'grow'), lab('Wer', who, 'grow'), lab('Punkte', pts, 'w-qty'), lab('Wie oft', freq, 'grow'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+    form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('chores').insert({ title: title.value.trim(), member_id: +who.value, points: parseInt(pts.value, 10) || 0, freq: freq.value })); });
+    card.append(h('h3', { text: 'Neues Ämtchen' }), form,
+      h('p', { class: 'note', text: 'Kinder können heute und gestern abhaken. Entfernte Ämtchen behalten ihre Punkte.' }));
+  }
+}
+
+/* ---------- Geburtstage ---------- */
+function nextOcc(b, from) {
+  const [y, m, d] = b.day.split('-').map(Number);
+  let n = new Date(from.getFullYear(), m - 1, d);
+  if (n < from) n = new Date(from.getFullYear() + 1, m - 1, d);
+  return { date: n, inDays: Math.round((n - from) / 864e5), age: b.year_known ? n.getFullYear() - y : null };
+}
+function bdText(b, o) {
+  const when = o.inDays === 0 ? 'heute' : o.inDays === 1 ? 'morgen' : `in ${o.inDays} Tagen`;
+  const what = b.kind === 'Geburtstag' ? (o.age != null ? `wird ${o.age}` : 'Geburtstag') : (o.age != null ? `${o.age}. Jahrestag` : 'Jahrestag');
+  return { when, what };
+}
+async function loadBirthdays() { return q(sb.from('birthdays').select('*')); }
+function upcoming(list, days) {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  return list.map((b) => ({ b, o: nextOcc(b, t) })).filter((x) => days == null || x.o.inDays <= days).sort((a, c) => a.o.inDays - c.o.inDays);
+}
+function bdRow({ b, o }, extra) {
+  const { when, what } = bdText(b, o);
+  return h('li', {}, icon(b.kind === 'Geburtstag' ? 'cake' : 'heart'),
+    h('div', { class: 'grow-txt' }, h('strong', { text: b.name }), h('span', { class: 'meta', text: [what, fmtShort.format(o.date), b.note].filter(Boolean).join(' · ') })),
+    h('span', { class: 'chip' + (o.inDays <= 7 ? ' warn' : ''), text: when }), extra || null);
+}
+async function viewGeburtstage() {
+  chrome('Geburtstage', true);
+  const list = upcoming(await loadBirthdays());
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Geburtstage und Jahrestage' }), h('p', { class: 'sub', text: 'Die nächsten zuerst. Auf der Startseite erscheinen sie 14 Tage vorher.' })));
+  if (adult()) {
+    const name = h('input', { type: 'text', maxlength: 60, required: true, placeholder: 'z. B. Oma Hilde' });
+    const day = h('input', { type: 'date', required: true });
+    const kind = h('select', {}, h('option', { value: 'Geburtstag', text: 'Geburtstag' }), h('option', { value: 'Jahrestag', text: 'Jahrestag' }));
+    const yk = h('input', { type: 'checkbox' }); yk.checked = true;
+    const note = h('input', { type: 'text', maxlength: 80, placeholder: 'z. B. Geschenkidee' });
+    const form = h('form', { class: 'row' }, lab('Name', name, 'grow'), lab('Datum', day, 'w-date'), lab('Art', kind, 'grow'), lab('Notiz', note, 'grow'),
+      h('label', { class: 'f check' }, yk, 'Jahr bekannt'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
+    form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('birthdays').insert({ name: name.value.trim(), day: day.value, kind: kind.value, year_known: yk.checked, note: note.value.trim() })); });
+    card.append(form);
+  }
+  card.append(h('ul', { class: 'list' }, list.length ? list.map((x) => bdRow(x,
+    adult() && h('button', { class: 'iconbtn del', type: 'button', 'aria-label': x.b.name + ' löschen', onclick: () => act(sb.from('birthdays').delete().eq('id', x.b.id)) }, icon('x'))))
+    : h('li', {}, h('p', { class: 'empty', text: 'Noch nichts eingetragen.' }))));
+  main.replaceChildren(card);
+}
+
+/* ---------- Dokumente ---------- */
+const DOC_CATS = ['Gesundheit', 'Versicherung', 'Garantie', 'Ausweise', 'Schule', 'Sonstiges'];
+let docSearch = '';
+async function viewDokumente() {
+  chrome('Dokumente', true);
+  const docs = await q(sb.from('documents').select('*').order('uploaded_at', { ascending: false }));
+  const title = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. E-Card Paul' });
+  const cat = h('select', {}, DOC_CATS.map((c) => h('option', { value: c, text: c })));
+  const until = h('input', { type: 'date' });
+  const file = h('input', { type: 'file', required: true, accept: 'image/png,image/jpeg,image/webp,image/heic,application/pdf' });
+  const btn = h('button', { class: 'btn', type: 'submit' }, icon('upload'), 'Hochladen');
+  const form = h('form', { class: 'row' }, lab('Titel', title, 'grow'), lab('Bereich', cat, 'grow'), lab('Gültig bis', until, 'w-date'), lab('Datei (Foto oder PDF, max. 20 MB)', file, 'grow'), btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = file.files[0]; if (!f) return;
+    if (f.size > 20 * 1024 * 1024) { toast('Die Datei ist größer als 20 MB.'); return; }
+    btn.disabled = true;
+    const path = `${cat.value}/${Date.now()}-${f.name.replace(/[^\w.-]/g, '_')}`;
+    const up = await sb.storage.from('dokumente').upload(path, f, { contentType: f.type || 'application/octet-stream' });
+    if (up.error) { btn.disabled = false; toast('Hochladen fehlgeschlagen: ' + up.error.message); return; }
+    act(sb.from('documents').insert({ title: title.value.trim() || f.name, category: cat.value, path, mime: f.type || 'application/octet-stream', size: f.size, valid_until: until.value || null }), 'Dokument gespeichert.');
+  });
+  const open = async (d) => {
+    const w = window.open('', '_blank');
+    const { data, error } = await sb.storage.from('dokumente').createSignedUrl(d.path, 300);
+    if (error) { w?.close(); toast('Öffnen fehlgeschlagen: ' + error.message); return; }
+    if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
+  };
+  const del = async (d) => {
+    if (!confirm(`"${d.title}" wirklich löschen?`)) return;
+    await sb.storage.from('dokumente').remove([d.path]);
+    act(sb.from('documents').delete().eq('id', d.id), 'Gelöscht.');
+  };
+  const search = h('input', { type: 'search', value: docSearch, placeholder: 'Dokumente durchsuchen', 'aria-label': 'Dokumente durchsuchen' });
+  const body = h('div', { class: 'stack' });
+  const t0 = ymd(new Date()), soon = ymd(addDays(new Date(), 60));
+  function fill() {
+    docSearch = search.value; const s = docSearch.trim().toLowerCase();
+    const vis = docs.filter((d) => !s || d.title.toLowerCase().includes(s) || d.category.toLowerCase().includes(s));
+    body.replaceChildren();
+    if (!vis.length) { body.append(h('p', { class: 'empty', text: docs.length ? 'Nichts gefunden.' : 'Noch keine Dokumente. Lade oben das erste hoch.' })); return; }
+    for (const c of DOC_CATS) {
+      const list = vis.filter((d) => d.category === c); if (!list.length) continue;
+      body.append(h('div', {}, h('p', { class: 'grp', text: c }), h('ul', { class: 'list' }, list.map((d) => {
+        let chip = null;
+        if (d.valid_until) { const late = d.valid_until < t0; chip = h('span', { class: 'chip' + (late || d.valid_until <= soon ? ' warn' : ''), text: (late ? 'abgelaufen ' : 'bis ') + new Date(d.valid_until + 'T00:00').toLocaleDateString('de-AT') }); }
+        const kb = d.size > 1048576 ? (d.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(d.size / 1024)) + ' KB';
+        return h('li', {}, icon('doc'),
+          h('div', { class: 'grow-txt' }, h('strong', {}, h('a', { href: '#dokumente', text: d.title, onclick: (e) => { e.preventDefault(); open(d); } })),
+            h('span', { class: 'meta', text: `${d.mime === 'application/pdf' ? 'PDF' : 'Bild'} · ${kb} · ${new Date(d.uploaded_at).toLocaleDateString('de-AT')}` })),
+          chip, h('button', { class: 'iconbtn del', type: 'button', 'aria-label': d.title + ' löschen', onclick: () => del(d) }, icon('x')));
+      }))));
+    }
+  }
+  search.addEventListener('input', fill); fill();
+  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Dokumente' }), h('p', { class: 'sub', text: 'Privat, nur für Eltern sichtbar' })),
+    form, search, body));
+}
+
 /* Schreiben: speichern, Fehler zeigen, neu zeichnen */
 async function act(promise, okMsg) {
   const { error } = await promise;
@@ -641,7 +802,7 @@ async function render() {
     if (!session) return viewLogin(loginError);
     setStatus('');
     await loadBase();
-    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan };
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
