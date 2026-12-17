@@ -69,6 +69,12 @@
       logoutBtn.onclick = () => supabase.auth.signOut();
       supabase.auth.onAuthStateChange((_e, session) => render(session));
       render((await supabase.auth.getSession()).data.session);
+      const params = new URLSearchParams(location.search + '&' + location.hash.slice(1));
+      if (params.get('error_description')) {
+        authBox.classList.add('fail');
+        authMsg.textContent = `Login abgelehnt: ${params.get('error_description')}`;
+        history.replaceState(null, '', location.pathname);
+      }
     }
   </script>
 </body>
