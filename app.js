@@ -277,6 +277,13 @@ function weatherTile() {
 }
 
 /* ---------- Verwaltung ---------- */
+async function googleCard() {
+  const { data: ok } = await sb.rpc('has_google_token');
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Google Kalender' }), h('p', { class: 'sub', text: 'Deine Verbindung' })),
+    h('p', { class: 'note', text: ok ? 'Dauerhaft verbunden. Du musst dich nicht neu anmelden.' : 'Noch nicht dauerhaft verbunden. Nach etwa einer Stunde fragt die App sonst wieder nach Google.' }),
+    ok ? null : h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', onclick: connectGoogle }, icon('cal'), 'Jetzt dauerhaft verbinden')));
+}
+
 /* ---------- Benachrichtigungen ---------- */
 const b64u = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
 const swReady = 'serviceWorker' in navigator
@@ -324,7 +331,7 @@ async function pushCard() {
 
 async function viewVerwaltung() {
   chrome(adult() ? 'Familienverwaltung' : 'Einstellungen', true);
-  const cards = [themeCard(), await pushCard(), tilesCard()];
+  const cards = [themeCard(), await googleCard(), await pushCard(), tilesCard()];
   if (admin()) cards.push(await familyCard(), weatherCard());
   if (adult()) cards.push(linksCard());
   main.replaceChildren(h('div', { class: 'cols' }, cards));
@@ -859,17 +866,25 @@ const params = new URLSearchParams(location.search + '&' + location.hash.slice(1
 const loginError = params.get('error_description') ? 'Login abgelehnt: ' + params.get('error_description') : null;
 if (params.get('error_description')) history.replaceState(null, '', location.pathname);
 
+// Refresh-Token von Google auf dem Server ablegen, damit die Kalender-Verbindung nicht abläuft.
+let savedRefresh = null;
+async function saveRefresh(token) {
+  if (!token || token === savedRefresh) return;
+  const { error } = await sb.rpc('save_google_token', { token });
+  if (error) { console.warn('Google-Token nicht gespeichert', error.message); toast('Dauerhafte Kalender-Verbindung nicht gespeichert: ' + error.message); return; }
+  savedRefresh = token;
+}
 $('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut(); };
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 sb.auth.onAuthStateChange((_e, s) => {
   if (s?.provider_token) saveToken(s.provider_token);
-  if (s?.provider_refresh_token) sb.rpc('save_google_token', { token: s.provider_refresh_token }).then(({ error }) => { if (error) console.warn('Google-Token nicht gespeichert', error.message); });
+  if (s?.provider_refresh_token) setTimeout(() => saveRefresh(s.provider_refresh_token), 0);
   const changed = (s?.user?.id) !== (session?.user?.id); session = s;
   if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
 });
 session = (await sb.auth.getSession()).data.session;
 if (session?.provider_token && !getToken()) saveToken(session.provider_token);
-if (session?.provider_refresh_token) sb.rpc('save_google_token', { token: session.provider_refresh_token });
+if (session?.provider_refresh_token) saveRefresh(session.provider_refresh_token);
 if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
 render();
