@@ -123,9 +123,20 @@ function chrome(title, back) {
   const meta = session.user.user_metadata || {};
   $('#me').textContent = (me?.member_id && memberName(me.member_id)) || meta.full_name?.split(' ')[0] || session.user.email;
 }
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Auf dem iPhone die installierte Bring!-App öffnen: zuerst das App-Kürzel, sonst über den App Store (dort "Öffnen").
+function openBring(ev) {
+  if (!IOS) return;
+  ev.preventDefault();
+  let left = false;
+  const onHide = () => { left = true; };
+  document.addEventListener('visibilitychange', onHide, { once: true });
+  location.href = 'bring://';
+  setTimeout(() => { document.removeEventListener('visibilitychange', onHide); if (!left && !document.hidden) location.href = 'itms-apps://apps.apple.com/app/id580669177'; }, 1200);
+}
 function tile({ key, cls, label, route, href, ic, primary, badge }) {
   const inner = [icon(ic), h('span', { text: label })];
-  const a = route ? h('a', { href: '#' + route }, inner) : h('a', { href, target: '_blank', rel: 'noopener' }, inner);
+  const a = route ? h('a', { href: '#' + route }, inner) : h('a', { href, target: '_blank', rel: 'noopener', onclick: key === 'bring' ? openBring : null }, inner);
   return h('li', { class: 'tile t-' + (cls || key) + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
 }
 function eventRow(e) {
