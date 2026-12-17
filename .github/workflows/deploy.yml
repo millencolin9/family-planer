@@ -28,7 +28,7 @@ jobs:
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
         run: |
           mkdir -p dist
-          cp index.html dist/
+          cp index.html CNAME dist/
           cat > dist/config.js <<JS
           export const SUPABASE_URL = '${SUPABASE_URL}';
           export const SUPABASE_ANON_KEY = '${SUPABASE_ANON_KEY}';

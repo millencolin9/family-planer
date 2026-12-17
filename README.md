@@ -17,3 +17,8 @@ Statische Web-App (GitHub Pages) mit Supabase als Backend.
 
 ## Lokal testen
 `python3 -m http.server` und http://localhost:8000 öffnen.
+
+## Eigene Domain
+`family.castelletodehip.at`:
+- DNS beim Domain-Anbieter: `CNAME` Eintrag `family` → `millencolin9.github.io`
+- Repo → Settings → Pages → Custom domain: `family.castelletodehip.at`, danach "Enforce HTTPS"
