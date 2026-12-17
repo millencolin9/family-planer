@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Familienplaner</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 640px; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+    h1 { margin-bottom: .25rem; }
+    .muted { opacity: .7; }
+    .check { display: flex; gap: .75rem; align-items: center; padding: .75rem 1rem;
+             border: 1px solid #8884; border-radius: .5rem; margin: .5rem 0; }
+    .dot { width: .8rem; height: .8rem; border-radius: 50%; background: #999; flex: none; }
+    .ok .dot { background: #2e9e4f; } .fail .dot { background: #d33; }
+    code { font-size: .9em; }
+  </style>
+</head>
+<body>
+  <h1>👨‍👩‍👧‍👦 Familienplaner</h1>
+  <p class="muted">Testseite: prüft, ob Hosting und Supabase funktionieren.</p>
+
+  <div class="check ok"><span class="dot"></span><div><strong>Hosting</strong><br>Diese Seite wird ausgeliefert. ✔</div></div>
+  <div class="check" id="sb"><span class="dot"></span><div><strong>Supabase</strong><br><span id="sb-msg">Prüfe Verbindung…</span></div></div>
+
+  <p class="muted">Build: <code id="build">lokal</code></p>
+
+  <script type="module">
+    import { SUPABASE_URL, SUPABASE_ANON_KEY, BUILD } from './config.js';
+    document.getElementById('build').textContent = BUILD;
+    const box = document.getElementById('sb'), msg = document.getElementById('sb-msg');
+    const set = (ok, text) => { box.classList.add(ok ? 'ok' : 'fail'); msg.textContent = text; };
+
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+      set(false, 'Noch nicht konfiguriert (SUPABASE_URL / SUPABASE_ANON_KEY fehlen).');
+    } else {
+      try {
+        const r = await fetch(`${SUPABASE_URL}/auth/v1/health`, { headers: { apikey: SUPABASE_ANON_KEY } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        set(true, `Verbunden mit ${new URL(SUPABASE_URL).host} ✔`);
+      } catch (e) {
+        set(false, `Keine Verbindung: ${e.message}`);
+      }
+    }
+  </script>
+</body>
+</html>
