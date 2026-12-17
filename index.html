@@ -26,7 +26,7 @@
   <p class="muted">Build: <code id="build">lokal</code></p>
 
   <script type="module">
-    import { SUPABASE_URL, SUPABASE_ANON_KEY, BUILD } from './config.js';
+    const { SUPABASE_URL, SUPABASE_ANON_KEY, BUILD } = await import(`./config.js?t=${Date.now()}`);
     document.getElementById('build').textContent = BUILD;
     const box = document.getElementById('sb'), msg = document.getElementById('sb-msg');
     const set = (ok, text) => { box.classList.add(ok ? 'ok' : 'fail'); msg.textContent = text; };
