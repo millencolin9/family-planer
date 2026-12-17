@@ -82,11 +82,21 @@ const getToken = () => { try { const t = JSON.parse(localStorage.getItem(TOKEN_K
 const saveToken = (token) => localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, exp: Date.now() + 55 * 60e3 }));
 const shown = () => { try { return JSON.parse(localStorage.getItem('fp-cals')); } catch { return null; } };
 class NeedGoogle extends Error {}
-async function g(path, opts = {}) {
-  const token = getToken();
+let refreshing = null;
+async function refreshToken() {
+  refreshing ||= sb.functions.invoke('google-token', { method: 'POST' }).then(({ data, error }) => {
+    refreshing = null;
+    if (error || !data?.access_token) return null;
+    localStorage.setItem(TOKEN_KEY, JSON.stringify({ token: data.access_token, exp: Date.now() + (data.expires_in - 120) * 1000 }));
+    return data.access_token;
+  });
+  return refreshing;
+}
+async function g(path, opts = {}, retried = false) {
+  const token = getToken() || await refreshToken();
   if (!token) throw new NeedGoogle();
   const r = await fetch('https://www.googleapis.com/calendar/v3' + path, { ...opts, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
-  if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); throw new NeedGoogle(); }
+  if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); if (!retried) return g(path, opts, true); throw new NeedGoogle(); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error?.message || 'Google meldet HTTP ' + r.status);
   return j;
@@ -610,7 +620,7 @@ async function viewCalendar() {
 }
 
 async function connectGoogle() {
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, scopes: GSCOPE } });
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, scopes: GSCOPE, queryParams: { access_type: 'offline', prompt: 'consent' } } });
   if (error) setStatus('Login-Fehler: ' + error.message);
 }
 function viewLogin(msg, reconnect) {
@@ -619,7 +629,7 @@ function viewLogin(msg, reconnect) {
   btn.onclick = connectGoogle;
   main.replaceChildren(h('section', { class: 'card login' },
     h('h1', { text: reconnect ? 'Google Kalender' : 'Familienplaner' }),
-    h('p', { class: 'lead', text: reconnect ? 'Die Verbindung zu Google läuft nach einer Stunde ab. Einmal tippen, dann geht es weiter.' : 'Nur für unsere Familie.' }),
+    h('p', { class: 'lead', text: reconnect ? 'Einmal mit Google verbinden, danach bleibt die Verbindung bestehen.' : 'Nur für unsere Familie.' }),
     msg ? h('p', { class: 'status', text: msg }) : null, btn));
 }
 
@@ -648,10 +658,12 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 sb.auth.onAuthStateChange((_e, s) => {
   if (s?.provider_token) saveToken(s.provider_token);
+  if (s?.provider_refresh_token) sb.rpc('save_google_token', { token: s.provider_refresh_token }).then(({ error }) => { if (error) console.warn('Google-Token nicht gespeichert', error.message); });
   const changed = (s?.user?.id) !== (session?.user?.id); session = s;
   if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
 });
 session = (await sb.auth.getSession()).data.session;
 if (session?.provider_token && !getToken()) saveToken(session.provider_token);
+if (session?.provider_refresh_token) sb.rpc('save_google_token', { token: session.provider_refresh_token });
 if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
 render();
