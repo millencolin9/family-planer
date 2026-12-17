@@ -291,7 +291,12 @@ const swReady = 'serviceWorker' in navigator
   : Promise.resolve(null);
 async function pushFn(action) {
   const { data, error } = await sb.functions.invoke('push', { method: 'POST', body: { action } });
-  if (error) throw new Error(error.message); return data;
+  if (error) {
+    const st = error.context?.status, why = await error.context?.json?.().then((j) => j.error).catch(() => null);
+    if (st === 401) throw new Error('Deine Anmeldung ist abgelaufen. Bitte einmal abmelden und wieder anmelden.');
+    throw new Error('Server-Fehler ' + (st || '') + (why ? ' (' + why + ')' : ''));
+  }
+  return data;
 }
 async function pushOn() {
   const reg = await swReady; if (!reg) throw new Error('Dieser Browser kann keine Benachrichtigungen.');
@@ -874,7 +879,7 @@ async function saveRefresh(token) {
   if (error) { console.warn('Google-Token nicht gespeichert', error.message); toast('Dauerhafte Kalender-Verbindung nicht gespeichert: ' + error.message); return; }
   savedRefresh = token;
 }
-$('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut(); };
+$('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' }); };
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 sb.auth.onAuthStateChange((_e, s) => {
