@@ -277,9 +277,54 @@ function weatherTile() {
 }
 
 /* ---------- Verwaltung ---------- */
+/* ---------- Benachrichtigungen ---------- */
+const b64u = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
+const swReady = 'serviceWorker' in navigator
+  ? Promise.race([navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready), new Promise((r) => setTimeout(r, 4000, null))]).catch(() => null)
+  : Promise.resolve(null);
+async function pushFn(action) {
+  const { data, error } = await sb.functions.invoke('push', { method: 'POST', body: { action } });
+  if (error) throw new Error(error.message); return data;
+}
+async function pushOn() {
+  const reg = await swReady; if (!reg) throw new Error('Dieser Browser kann keine Benachrichtigungen.');
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Benachrichtigungen wurden nicht erlaubt. Das kannst du in den Einstellungen des Geräts ändern.');
+  const { publicKey } = await pushFn('key');
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(publicKey) });
+  const j = sub.toJSON();
+  const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+  if (error) throw error;
+}
+async function pushOff() {
+  const reg = await swReady; const sub = reg && await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
+  await sub.unsubscribe();
+}
+async function pushCard() {
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Benachrichtigungen' }), h('p', { class: 'sub', text: 'Gilt für dieses Gerät' })));
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (!('PushManager' in window) || !('Notification' in window)) {
+    card.append(h('p', { class: 'note', text: IOS && !standalone
+      ? 'Auf dem iPhone gehen Benachrichtigungen nur aus der App am Home-Bildschirm: in Safari auf Teilen tippen, dann "Zum Home-Bildschirm". Öffne den Familienplaner danach von dort und schalte sie hier ein.'
+      : 'Dieser Browser kann keine Benachrichtigungen.' }));
+    return card;
+  }
+  const reg = await swReady; const sub = reg && await reg.pushManager.getSubscription();
+  const run = (fn, ok) => async (e) => { e.target.disabled = true; try { await fn(); if (ok) toast(ok); } catch (err) { toast(err.message || String(err)); } render(); };
+  card.append(h('p', { class: 'note', text: adult()
+    ? 'Um 7 Uhr kommt ein kurzer Überblick: Geburtstage, fällige To-dos und das Essen. Nur wenn etwas ansteht.'
+    : 'Um 7 Uhr kommt ein Überblick, um 18 Uhr eine Erinnerung an offene Ämtchen.' }),
+  h('div', { class: 'btns' }, sub
+    ? [h('button', { class: 'btn quiet small', type: 'button', text: 'Test senden', onclick: run(async () => { const r = await pushFn('test'); if (!r.sent) throw new Error('Kein Gerät erreicht. Schalte die Benachrichtigungen aus und wieder ein.'); }, 'Test gesendet.') }),
+      h('button', { class: 'btn quiet small', type: 'button', text: 'Ausschalten', onclick: run(pushOff, 'Benachrichtigungen aus.') })]
+    : h('button', { class: 'btn small', type: 'button', text: 'Benachrichtigungen einschalten', onclick: run(pushOn, 'Benachrichtigungen an.') })));
+  return card;
+}
+
 async function viewVerwaltung() {
   chrome(adult() ? 'Familienverwaltung' : 'Einstellungen', true);
-  const cards = [themeCard(), tilesCard()];
+  const cards = [themeCard(), await pushCard(), tilesCard()];
   if (admin()) cards.push(await familyCard(), weatherCard());
   if (adult()) cards.push(linksCard());
   main.replaceChildren(h('div', { class: 'cols' }, cards));
