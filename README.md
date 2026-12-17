@@ -3,10 +3,11 @@
 Statische Web-App (GitHub Pages) mit Supabase als Backend.
 
 ## Aufbau
-- `index.html` – Testseite, prüft Hosting und Supabase-Verbindung
+- `index.html`, `app.js`, `style.css` – die App: Startseite mit Kacheln und Familienkalender (Woche, Termine anlegen/löschen, .ics-Export)
+- `assets/`, `manifest.webmanifest`, `theme.js` – Icons, Home-Bildschirm-App und Dunkelmodus (aus der World4You-Version übernommen)
 - `config.js` – lokale Konfiguration (leer); beim Deploy aus Repo-Variablen erzeugt
 - `.github/workflows/deploy.yml` – deployt bei jedem Push auf `main` zu GitHub Pages
-- `supabase/migrations/` – Datenbankschema (Familien, Mitglieder, Termine) mit Row Level Security
+- `supabase/migrations/` – Datenbankschema (Mitglieder, Termine, E-Mail-Allowlist) mit Row Level Security. Namen und Adressen werden nur in Supabase gepflegt, nicht im Repo.
 
 ## Einrichtung
 1. Repo → Settings → Pages → Source: **GitHub Actions**

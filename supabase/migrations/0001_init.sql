@@ -1,42 +1,45 @@
--- Grundgerüst für den Familienplaner (noch nicht angewendet).
--- Im Supabase Dashboard unter SQL Editor ausführen, wenn es losgehen soll.
+-- Familienkalender. Zugriff nur für angemeldete Personen, deren Adresse in allowed_emails steht (siehe 0002).
 
-create table if not exists public.families (
-  id uuid primary key default gen_random_uuid(),
-  name text not null,
-  created_at timestamptz not null default now()
-);
+create or replace function public.is_family()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from allowed_emails where email = lower(auth.jwt()->>'email'));
+$$;
+revoke execute on function public.is_family() from anon, public;
+grant execute on function public.is_family() to authenticated;
 
-create table if not exists public.family_members (
-  family_id uuid not null references public.families(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
-  display_name text,
-  role text not null default 'member' check (role in ('admin', 'member')),
-  primary key (family_id, user_id)
+create table if not exists public.members (
+  id serial primary key,
+  name text not null unique,
+  color text,
+  sort int not null default 0
 );
 
 create table if not exists public.events (
   id uuid primary key default gen_random_uuid(),
-  family_id uuid not null references public.families(id) on delete cascade,
-  title text not null,
+  title text not null check (length(title) between 1 and 200),
   starts_at timestamptz not null,
-  ends_at timestamptz,
-  created_by uuid references auth.users(id) default auth.uid(),
-  created_at timestamptz not null default now()
+  ends_at timestamptz not null,
+  all_day boolean not null default false,
+  member_ids int[] not null default '{}',
+  note text check (length(note) <= 500),
+  created_by uuid default auth.uid() references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  check (ends_at > starts_at)
 );
+create index if not exists events_range on public.events (starts_at, ends_at);
 
-alter table public.families enable row level security;
-alter table public.family_members enable row level security;
+alter table public.members enable row level security;
 alter table public.events enable row level security;
 
-create or replace function public.is_family_member(fid uuid)
-returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from family_members where family_id = fid and user_id = auth.uid());
-$$;
+drop policy if exists "family reads members" on public.members;
+create policy "family reads members" on public.members for select to authenticated using (public.is_family());
+drop policy if exists "family manages events" on public.events;
+create policy "family manages events" on public.events for all to authenticated
+  using (public.is_family()) with check (public.is_family());
 
-create policy "members read family" on public.families
-  for select using (public.is_family_member(id));
-create policy "members read members" on public.family_members
-  for select using (public.is_family_member(family_id));
-create policy "members manage events" on public.events
-  for all using (public.is_family_member(family_id)) with check (public.is_family_member(family_id));
+grant select on public.members to authenticated;
+grant select, insert, update, delete on public.events to authenticated;
+grant usage, select on sequence public.members_id_seq to authenticated;
+
+-- Familienmitglieder (Namen nur in Supabase pflegen):
+-- insert into public.members (name, sort) values ('Name', 1), ...;

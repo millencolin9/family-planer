@@ -1,81 +1,39 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Familienplaner</title>
-  <style>
-    :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
-    body { max-width: 640px; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
-    h1 { margin-bottom: .25rem; }
-    .muted { opacity: .7; }
-    .check { display: flex; gap: .75rem; align-items: center; padding: .75rem 1rem;
-             border: 1px solid #8884; border-radius: .5rem; margin: .5rem 0; }
-    .dot { width: .8rem; height: .8rem; border-radius: 50%; background: #999; flex: none; }
-    .ok .dot { background: #2e9e4f; } .fail .dot { background: #d33; }
-    code { font-size: .9em; }
-  </style>
+  <meta name="description" content="Gemeinsamer Familienkalender">
+  <meta name="theme-color" content="#16705f">
+  <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Familie">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>👨‍👩‍👧‍👦 Familienplaner</h1>
-  <p class="muted">Testseite: prüft, ob Hosting und Supabase funktionieren.</p>
-
-  <div class="check ok"><span class="dot"></span><div><strong>Hosting</strong><br>Diese Seite wird ausgeliefert. ✔</div></div>
-  <div class="check" id="sb"><span class="dot"></span><div><strong>Supabase</strong><br><span id="sb-msg">Prüfe Verbindung…</span></div></div>
-
-  <div class="check" id="auth"><span class="dot"></span><div style="flex:1"><strong>Login</strong><br><span id="auth-msg">Nicht angemeldet.</span></div>
-    <button id="login" hidden>Mit Google anmelden</button><button id="logout" hidden>Abmelden</button></div>
-
-  <p class="muted">Build: <code id="build">lokal</code></p>
-
-  <script type="module">
-    const { SUPABASE_URL, SUPABASE_ANON_KEY, BUILD } = await import(`./config.js?t=${Date.now()}`);
-    document.getElementById('build').textContent = BUILD;
-    const box = document.getElementById('sb'), msg = document.getElementById('sb-msg');
-    const set = (ok, text) => { box.classList.add(ok ? 'ok' : 'fail'); msg.textContent = text; };
-
-    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-      set(false, 'Noch nicht konfiguriert (SUPABASE_URL / SUPABASE_ANON_KEY fehlen).');
-    } else {
-      try {
-        const base = new URL(SUPABASE_URL).origin; // akzeptiert auch .../rest/v1/
-        const r = await fetch(`${base}/auth/v1/health`, { headers: { apikey: SUPABASE_ANON_KEY } });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        set(true, `Verbunden mit ${new URL(SUPABASE_URL).host} ✔`);
-        await setupAuth(base);
-      } catch (e) {
-        set(false, `Keine Verbindung: ${e.message}`);
-      }
-    }
-
-    async function setupAuth(base) {
-      const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-      const supabase = createClient(base, SUPABASE_ANON_KEY);
-      const authBox = document.getElementById('auth'), authMsg = document.getElementById('auth-msg');
-      const loginBtn = document.getElementById('login'), logoutBtn = document.getElementById('logout');
-      const render = (session) => {
-        const user = session?.user;
-        authBox.classList.toggle('ok', !!user);
-        authMsg.textContent = user ? `Angemeldet als ${user.email} ✔` : 'Nicht angemeldet.';
-        loginBtn.hidden = !!user; logoutBtn.hidden = !user;
-      };
-      loginBtn.onclick = async () => {
-        const { error } = await supabase.auth.signInWithOAuth({
-          provider: 'google',
-          options: { redirectTo: location.origin + location.pathname },
-        });
-        if (error) { authBox.classList.add('fail'); authMsg.textContent = `Login-Fehler: ${error.message}`; }
-      };
-      logoutBtn.onclick = () => supabase.auth.signOut();
-      supabase.auth.onAuthStateChange((_e, session) => render(session));
-      render((await supabase.auth.getSession()).data.session);
-      const params = new URLSearchParams(location.search + '&' + location.hash.slice(1));
-      if (params.get('error_description')) {
-        authBox.classList.add('fail');
-        authMsg.textContent = `Login abgelehnt: ${params.get('error_description')}`;
-        history.replaceState(null, '', location.pathname);
-      }
-    }
-  </script>
+  <noscript><p class="status">Für den Familienplaner braucht dein Browser JavaScript.</p></noscript>
+  <div class="page" id="app">
+    <header class="top" id="top" hidden>
+      <div>
+        <a class="back" id="back" href="#start" hidden></a>
+        <p class="eyebrow" id="date"></p>
+        <h1 id="title">Familienplaner</h1>
+      </div>
+      <div class="who">
+        <span class="chip" id="me"></span>
+        <button class="btn quiet small" id="logout" type="button">Abmelden</button>
+      </div>
+    </header>
+    <p class="status" id="status" role="status" hidden></p>
+    <main id="main"><p class="empty">Lädt ...</p></main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
