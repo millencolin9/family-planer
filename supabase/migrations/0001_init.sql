@@ -1,3 +1,4 @@
+-- HINWEIS: Seit der Umstellung auf Google Kalender nicht mehr genutzt (Tabellen existieren noch in Supabase).
 -- Familienkalender. Zugriff nur für angemeldete Personen, deren Adresse in allowed_emails steht (siehe 0002).
 
 create or replace function public.is_family()

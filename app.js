@@ -1,4 +1,4 @@
-// Familienplaner: Kalender auf Supabase. Design und Hilfen aus der World4You-Version übernommen.
+// Familienplaner: zeigt Google Kalender an und trägt dort ein. Login über Supabase. Design und Hilfen aus der World4You-Version übernommen.
 const { SUPABASE_URL, SUPABASE_ANON_KEY } = await import(`./config.js?t=${Date.now()}`);
 const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
 
@@ -52,22 +52,46 @@ function toast(msg) { const el = $('#toast'); el.textContent = msg; el.hidden = 
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) { main.replaceChildren(h('p', { class: 'status', text: 'Supabase ist nicht konfiguriert.' })); throw new Error('config'); }
 const sb = createClient(new URL(SUPABASE_URL).origin, SUPABASE_ANON_KEY);
 
-let session = null, members = [], events = [], week = mondayOf(new Date()), selected = new Set();
+let session = null, events = [], calendars = [], week = mondayOf(new Date());
 
-async function loadMembers() {
-  const { data, error } = await sb.from('members').select('id,name,color').order('sort');
-  if (error) throw error; members = data;
+/* ---------- Google Kalender ---------- */
+const GSCOPE = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly';
+const TOKEN_KEY = 'fp-gtoken';
+const getToken = () => { try { const t = JSON.parse(localStorage.getItem(TOKEN_KEY)); return t && t.exp > Date.now() ? t.token : null; } catch { return null; } };
+const saveToken = (token) => localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, exp: Date.now() + 55 * 60e3 }));
+const shown = () => { try { return JSON.parse(localStorage.getItem('fp-cals')); } catch { return null; } };
+class NeedGoogle extends Error {}
+async function g(path, opts = {}) {
+  const token = getToken();
+  if (!token) throw new NeedGoogle();
+  const r = await fetch('https://www.googleapis.com/calendar/v3' + path, { ...opts, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
+  if (r.status === 401) { localStorage.removeItem(TOKEN_KEY); throw new NeedGoogle(); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || 'Google meldet HTTP ' + r.status);
+  return j;
+}
+async function loadCalendars() {
+  const j = await g('/users/me/calendarList?minAccessRole=reader');
+  calendars = j.items.map((c) => ({ id: c.id, name: c.summaryOverride || c.summary, color: c.backgroundColor, write: ['owner', 'writer'].includes(c.accessRole), primary: !!c.primary }))
+    .sort((a, b) => (b.primary - a.primary) || a.name.localeCompare(b.name, 'de'));
+}
+function toEvent(e, cal) {
+  const allDay = !!e.start.date;
+  const start = allDay ? new Date(e.start.date + 'T00:00') : new Date(e.start.dateTime);
+  const end = allDay ? new Date(e.end.date + 'T00:00') : new Date(e.end.dateTime);
+  return { id: e.id, title: e.summary || '(ohne Titel)', start, end, allDay, cal, link: e.htmlLink, place: e.location, status: e.status };
 }
 async function loadEvents() {
-  const from = addDays(week, 0), to = addDays(week, 7);
-  const { data, error } = await sb.from('events').select('*')
-    .lt('starts_at', to.toISOString()).gte('ends_at', from.toISOString()).order('starts_at');
-  if (error) throw error; events = data;
+  if (!calendars.length) await loadCalendars();
+  const sel = shown(), from = addDays(week, 0), to = addDays(week, 7);
+  const list = calendars.filter((c) => !sel || sel.includes(c.id));
+  const parts = await Promise.all(list.map((c) => g(`/calendars/${encodeURIComponent(c.id)}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${from.toISOString()}&timeMax=${to.toISOString()}`)
+    .then((j) => j.items.map((e) => toEvent(e, c)), (err) => { if (err instanceof NeedGoogle) throw err; return []; })));
+  events = parts.flat().filter((e) => e.status !== 'cancelled').sort((a, b) => a.start - b.start);
 }
-const memberName = (id) => members.find((m) => m.id === id)?.name || '';
 function eventsOn(day) {
   const a = day.getTime(), b = addDays(day, 1).getTime();
-  return events.filter((e) => new Date(e.starts_at).getTime() < b && new Date(e.ends_at).getTime() > a);
+  return events.filter((e) => e.start.getTime() < b && e.end.getTime() > a);
 }
 
 /* ---------- Ansichten ---------- */
@@ -83,14 +107,13 @@ function tile({ key, label, route, href, ic, primary, badge }) {
   const a = route ? h('a', { href: '#' + route }, inner) : h('a', { href, target: '_blank', rel: 'noopener' }, inner);
   return h('li', { class: 'tile t-' + key + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
 }
-function eventRow(e, withDelete) {
-  const s = new Date(e.starts_at), en = new Date(e.ends_at);
-  const time = e.all_day ? 'ganztägig' : `${hm(s)}–${hm(en)}`;
-  const who = (e.member_ids || []).map(memberName).filter(Boolean).join(', ') || 'alle';
+function eventRow(e) {
+  const time = e.allDay ? 'ganztägig' : `${hm(e.start)}–${hm(e.end)}`;
   return h('li', {},
+    h('span', { class: 'dot', style: `background:${e.cal.color}` }),
     h('span', { class: 'time', text: time }),
-    h('div', { class: 'grow-txt' }, h('strong', { text: e.title }), h('span', { class: 'meta', text: who + (e.note ? ' · ' + e.note : '') })),
-    withDelete ? h('button', { class: 'iconbtn del', type: 'button', title: 'Löschen', 'aria-label': 'Termin löschen', onclick: () => del(e) }, icon('x')) : null);
+    h('div', { class: 'grow-txt' }, h('strong', {}, h('a', { href: e.link, target: '_blank', rel: 'noopener', text: e.title })),
+      h('span', { class: 'meta', text: e.cal.name + (e.place ? ' · ' + e.place : '') })));
 }
 
 async function viewStart() {
@@ -104,8 +127,8 @@ async function viewStart() {
       tile({ key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' }),
       tile({ key: 'gcal', label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' })),
     h('section', { class: 'card' },
-      h('header', {}, h('h2', { text: 'Heute' }), h('a', { class: 'sub', href: '#kalender', text: 'Zum Kalender' })),
-      todays.length ? h('ul', { class: 'list' }, todays.map((e) => eventRow(e, false))) : h('p', { class: 'empty', text: 'Heute steht nichts an.' }))));
+      h('header', {}, h('h2', { text: 'Heute' }), h('a', { class: 'sub', href: '#kalender', text: 'Woche und neuer Termin' })),
+      todays.length ? h('ul', { class: 'list' }, todays.map(eventRow)) : h('p', { class: 'empty', text: 'Heute steht nichts an.' }))));
 }
 
 async function viewCalendar() {
@@ -113,43 +136,55 @@ async function viewCalendar() {
   await loadEvents();
   const todayKey = ymd(new Date());
   const days = [...Array(7)].map((_, i) => addDays(week, i));
+  const sel = shown();
 
   const title = h('input', { type: 'text', required: true, placeholder: 'z. B. Zahnarzt Paul', maxlength: 200 });
   const date = h('input', { type: 'date', required: true, value: todayKey >= ymd(week) && todayKey < ymd(addDays(week, 7)) ? todayKey : ymd(week) });
   const allDay = h('input', { type: 'checkbox' });
   const from = h('input', { type: 'time', value: '09:00' }), to = h('input', { type: 'time', value: '10:00' });
   allDay.addEventListener('change', () => { from.disabled = to.disabled = allDay.checked; });
-  const note = h('input', { type: 'text', placeholder: 'optional', maxlength: 500 });
-  const whoChips = h('div', { class: 'chips' }, members.map((m) => {
-    const b = h('button', { type: 'button', class: 'chip' + (selected.has(m.id) ? ' on' : ''), text: m.name });
-    b.onclick = () => { selected.has(m.id) ? selected.delete(m.id) : selected.add(m.id); b.classList.toggle('on'); };
-    return b;
+  const place = h('input', { type: 'text', placeholder: 'optional', maxlength: 300 });
+  const last = localStorage.getItem('fp-target');
+  const target = h('select', { required: true }, calendars.filter((c) => c.write).map((c) => {
+    const o = h('option', { value: c.id, text: c.name }); if (c.id === last) o.selected = true; return o;
   }));
   const form = h('form', { class: 'row' },
-    lab('Termin', title, 'grow'), lab('Datum', date, 'w-date'), lab('Von', from, 'w-time'), lab('Bis', to, 'w-time'),
-    h('label', { class: 'f check' }, allDay, 'ganztägig'), lab('Notiz', note, 'grow'),
-    h('div', { class: 'grow' }, h('span', { class: 'sub', text: 'Wer? (nichts gewählt = alle)' }), whoChips),
-    h('button', { class: 'btn', type: 'submit' }, icon('plus'), 'Hinzufügen'));
+    lab('Termin', title, 'grow'), lab('Kalender', target, 'grow'), lab('Datum', date, 'w-date'), lab('Von', from, 'w-time'), lab('Bis', to, 'w-time'),
+    h('label', { class: 'f check' }, allDay, 'ganztägig'), lab('Ort', place, 'grow'),
+    h('button', { class: 'btn', type: 'submit' }, icon('plus'), 'In Google Kalender eintragen'));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    let s, e;
-    if (allDay.checked) { s = new Date(date.value + 'T00:00'); e = addDays(s, 1); }
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    let body;
+    if (allDay.checked) body = { start: { date: date.value }, end: { date: ymd(addDays(new Date(date.value + 'T00:00'), 1)) } };
     else {
-      s = new Date(`${date.value}T${from.value}`); e = new Date(`${date.value}T${to.value}`);
+      const s = new Date(`${date.value}T${from.value}`), e = new Date(`${date.value}T${to.value}`);
       if (e <= s) { toast('"Bis" muss nach "Von" liegen.'); return; }
+      body = { start: { dateTime: s.toISOString(), timeZone: tz }, end: { dateTime: e.toISOString(), timeZone: tz } };
     }
-    const { error } = await sb.from('events').insert({
-      title: title.value.trim(), starts_at: s.toISOString(), ends_at: e.toISOString(), all_day: allDay.checked,
-      member_ids: [...selected], note: note.value.trim() || null,
-    });
-    if (error) { toast('Speichern fehlgeschlagen: ' + error.message); return; }
-    toast('Termin gespeichert.'); selected.clear(); render();
+    body.summary = title.value.trim(); if (place.value.trim()) body.location = place.value.trim();
+    try {
+      await g(`/calendars/${encodeURIComponent(target.value)}/events`, { method: 'POST', body: JSON.stringify(body) });
+      localStorage.setItem('fp-target', target.value);
+      toast('Im Google Kalender eingetragen.'); render();
+    } catch (err) { if (err instanceof NeedGoogle) return render(); toast('Eintragen fehlgeschlagen: ' + err.message); }
   });
+
+  const calPick = h('div', { class: 'chips' }, calendars.map((c) => {
+    const on = !sel || sel.includes(c.id);
+    const b = h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), style: on ? `background:${c.color};color:#fff;border-color:transparent` : null, text: c.name });
+    b.onclick = () => {
+      const cur = shown() || calendars.map((x) => x.id);
+      const next = cur.includes(c.id) ? cur.filter((x) => x !== c.id) : [...cur, c.id];
+      localStorage.setItem('fp-cals', JSON.stringify(next)); render();
+    };
+    return b;
+  }));
 
   const nav = (n) => () => { week = addDays(week, 7 * n); render(); };
   main.replaceChildren(h('div', { class: 'cols' },
     h('section', { class: 'card' },
-      h('header', {}, h('h2', { text: 'Woche' }), h('span', { class: 'sub', text: 'Gemeinsam für alle' })),
+      h('header', {}, h('h2', { text: 'Woche' }), h('a', { class: 'sub', href: 'https://calendar.google.com/calendar/r/week', target: '_blank', rel: 'noopener', text: 'In Google öffnen' })),
       h('div', { class: 'weekbar' },
         h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Vorige Woche', onclick: nav(-1) }, icon('back')),
         h('strong', { text: `KW ${isoWeek(week)} · ${fmtShort.format(week)} bis ${fmtShort.format(addDays(week, 6))}` }),
@@ -158,46 +193,23 @@ async function viewCalendar() {
         const list = eventsOn(d);
         return h('div', { class: 'day' + (ymd(d) === todayKey ? ' today' : '') },
           h('b', {}, WD[d.getDay()], h('small', { text: `${d.getDate()}.${d.getMonth() + 1}.` })),
-          list.length ? h('ul', { class: 'list' }, list.map((e) => eventRow(e, true))) : h('p', { class: 'empty', text: '–' }));
+          list.length ? h('ul', { class: 'list' }, list.map(eventRow)) : h('p', { class: 'empty', text: '–' }));
       })),
-      h('div', { class: 'btns' },
-        h('button', { class: 'btn quiet small', type: 'button', onclick: () => { week = mondayOf(new Date()); render(); } }, 'Heute'),
-        h('button', { class: 'btn quiet small', type: 'button', onclick: exportIcs }, icon('download'), 'Diese Woche als Kalenderdatei'))),
+      h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: () => { week = mondayOf(new Date()); render(); } }, 'Heute')),
+      h('p', { class: 'grp', text: 'Angezeigte Kalender' }), calPick),
     h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Neuer Termin' })), form)));
 }
 
-async function del(e) {
-  if (!window.confirm(`"${e.title}" löschen?`)) return;
-  const { error } = await sb.from('events').delete().eq('id', e.id);
-  if (error) toast('Löschen fehlgeschlagen: ' + error.message); else { toast('Termin gelöscht.'); render(); }
-}
-
-function exportIcs() {
-  const esc = (s) => String(s).replace(/[\\,;]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
-  const utc = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const dOnly = (d) => ymd(d).replace(/-/g, '');
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Familienplaner//DE'];
-  for (const e of events) {
-    const s = new Date(e.starts_at), en = new Date(e.ends_at);
-    lines.push('BEGIN:VEVENT', `UID:${e.id}@familienplaner`, `DTSTAMP:${utc(new Date())}`,
-      e.all_day ? `DTSTART;VALUE=DATE:${dOnly(s)}` : `DTSTART:${utc(s)}`,
-      e.all_day ? `DTEND;VALUE=DATE:${dOnly(en)}` : `DTEND:${utc(en)}`,
-      `SUMMARY:${esc(e.title)}`, e.note ? `DESCRIPTION:${esc(e.note)}` : null, 'END:VEVENT');
-  }
-  lines.push('END:VCALENDAR');
-  const blob = new Blob([lines.filter(Boolean).join('\r\n')], { type: 'text/calendar' });
-  h('a', { href: URL.createObjectURL(blob), download: `familie-kw${isoWeek(week)}.ics` }).click();
-}
-
-function viewLogin(msg) {
-  $('#top').hidden = true;
-  const btn = h('button', { class: 'btn', type: 'button' }, 'Mit Google anmelden');
+function viewLogin(msg, reconnect) {
+  $('#top').hidden = !reconnect;
+  const btn = h('button', { class: 'btn', type: 'button' }, reconnect ? 'Google Kalender verbinden' : 'Mit Google anmelden');
   btn.onclick = async () => {
-    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, scopes: GSCOPE } });
     if (error) setStatus('Login-Fehler: ' + error.message);
   };
   main.replaceChildren(h('section', { class: 'card login' },
-    h('h1', { text: 'Familienplaner' }), h('p', { class: 'lead', text: 'Nur für unsere Familie.' }),
+    h('h1', { text: reconnect ? 'Google Kalender' : 'Familienplaner' }),
+    h('p', { class: 'lead', text: reconnect ? 'Die Verbindung zu Google läuft nach einer Stunde ab. Einmal tippen, dann geht es weiter.' : 'Nur für unsere Familie.' }),
     msg ? h('p', { class: 'status', text: msg }) : null, btn));
 }
 
@@ -207,11 +219,11 @@ async function render() {
   if (rendering) return; rendering = true;
   try {
     if (!session) return viewLogin(loginError);
-    if (!members.length) await loadMembers();
     setStatus('');
     if (location.hash === '#kalender') await viewCalendar(); else await viewStart();
   } catch (err) {
-    setStatus(err.code === '42501' || err.code === 'PGRST301' ? 'Kein Zugriff. Ist deine Adresse freigeschaltet?' : 'Fehler: ' + (err.message || err));
+    if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
+    setStatus('Fehler: ' + (err.message || err));
   } finally { rendering = false; }
 }
 
@@ -219,9 +231,15 @@ const params = new URLSearchParams(location.search + '&' + location.hash.slice(1
 const loginError = params.get('error_description') ? 'Login abgelehnt: ' + params.get('error_description') : null;
 if (params.get('error_description')) history.replaceState(null, '', location.pathname);
 
-$('#logout').onclick = () => sb.auth.signOut();
+$('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); sb.auth.signOut(); };
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
-sb.auth.onAuthStateChange((_e, s) => { const changed = (s?.user?.id) !== (session?.user?.id); session = s; if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); } });
+sb.auth.onAuthStateChange((_e, s) => {
+  if (s?.provider_token) saveToken(s.provider_token);
+  const changed = (s?.user?.id) !== (session?.user?.id); session = s;
+  if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
+});
 session = (await sb.auth.getSession()).data.session;
+if (session?.provider_token && !getToken()) saveToken(session.provider_token);
+if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
 render();
