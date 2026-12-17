@@ -78,10 +78,10 @@ function chrome(title, back) {
   const meta = session.user.user_metadata || {};
   $('#me').textContent = meta.full_name?.split(' ')[0] || session.user.email;
 }
-function tile({ label, route, href, ic, primary, badge }) {
+function tile({ key, label, route, href, ic, primary, badge }) {
   const inner = [icon(ic), h('span', { text: label })];
   const a = route ? h('a', { href: '#' + route }, inner) : h('a', { href, target: '_blank', rel: 'noopener' }, inner);
-  return h('li', { class: 'tile' + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
+  return h('li', { class: 'tile t-' + key + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
 }
 function eventRow(e, withDelete) {
   const s = new Date(e.starts_at), en = new Date(e.ends_at);
@@ -100,9 +100,9 @@ async function viewStart() {
   const todays = eventsOn(today);
   main.replaceChildren(h('div', { class: 'stack' },
     h('ul', { class: 'tiles' },
-      tile({ label: 'Kalender', route: 'kalender', ic: 'cal', primary: true, badge: todays.length || null }),
-      tile({ label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' }),
-      tile({ label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' })),
+      tile({ key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal', primary: true, badge: todays.length || null }),
+      tile({ key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' }),
+      tile({ key: 'gcal', label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' })),
     h('section', { class: 'card' },
       h('header', {}, h('h2', { text: 'Heute' }), h('a', { class: 'sub', href: '#kalender', text: 'Zum Kalender' })),
       todays.length ? h('ul', { class: 'list' }, todays.map((e) => eventRow(e, false))) : h('p', { class: 'empty', text: 'Heute steht nichts an.' }))));

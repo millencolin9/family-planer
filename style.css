@@ -220,3 +220,4 @@ body.setup form { display: flex; flex-direction: column; gap: 12px; }
 button.chip { border: 1px solid var(--line); cursor: pointer; font: inherit; font-size: .8rem; padding: 4px 10px; }
 input[type="time"] { font: inherit; font-size: 16px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; width: 100%; }
 .w-time { flex: 0 1 110px; }
+.login .btn { justify-content: center; }
