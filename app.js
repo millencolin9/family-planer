@@ -36,6 +36,7 @@ const ICONS = {
   cake: '<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2zM4 15.5c2 1.3 3.5 1.3 5.3 0 1.8 1.3 3.6 1.3 5.4 0 1.8 1.3 3.3 1.3 5.3 0M12 11V7.5M12 3.5c-1 1.2-1 2.4 0 3 1-.6 1-1.8 0-3z"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   doc: '<path d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
+  home: '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/>',
 };
 function icon(n) {
@@ -223,6 +224,7 @@ function allTiles(openCount, soonCount) {
     { key: 'geburtstage', label: 'Geburtstage', route: 'geburtstage', ic: 'cake', badge: soonCount || null },
     adult() ? { key: 'dokumente', label: 'Dokumente', route: 'dokumente', ic: 'doc' } : null,
     { key: 'wetter', label: 'Wetter', ic: 'sun' },
+    settings.ha_url ? { key: 'haus', label: 'Zuhause', route: 'haus', ic: 'home' } : null,
     { key: 'gcal', label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' },
     ...links.map((l) => ({ key: 'link-' + l.id, cls: 'link', label: l.label, href: l.url, ic: 'link' })),
     { key: 'verwaltung', label: adult() ? 'Familienverwaltung' : 'Einstellungen', route: 'verwaltung', ic: 'gear' },
@@ -337,7 +339,7 @@ async function pushCard() {
 async function viewVerwaltung() {
   chrome(adult() ? 'Familienverwaltung' : 'Einstellungen', true);
   const cards = [themeCard(), await googleCard(), await pushCard(), tilesCard()];
-  if (admin()) cards.push(await familyCard(), weatherCard());
+  if (admin()) cards.push(await familyCard(), weatherCard(), await haCard());
   if (adult()) cards.push(linksCard());
   main.replaceChildren(h('div', { class: 'cols' }, cards));
 }
@@ -759,6 +761,94 @@ async function viewDokumente() {
     form, search, body));
 }
 
+/* ---------- Home Assistant ---------- */
+async function haFn(action, extra) {
+  const { data, error } = await sb.functions.invoke('ha', { method: 'POST', body: { action, ...extra } });
+  if (error) {
+    const st = error.context?.status, why = await error.context?.json?.().then((j) => j.error).catch(() => null);
+    const e = new Error(why === 'not_configured' ? 'Home Assistant ist noch nicht eingerichtet.' : st === 401 ? 'Deine Anmeldung ist abgelaufen. Bitte ab- und wieder anmelden.'
+      : /ha_401|ha_403/.test(why || '') ? 'Home Assistant lehnt den Token ab.' : 'Home Assistant ist nicht erreichbar' + (why ? ' (' + why + ')' : '') + '.');
+    e.code = why; throw e;
+  }
+  return data;
+}
+const HA_TOGGLE = ['light', 'switch', 'fan', 'input_boolean'], HA_RUN = ['scene', 'script', 'button', 'input_button'];
+const HA_GROUP = { light: 'Licht', switch: 'Schalter', fan: 'Schalter', input_boolean: 'Schalter', scene: 'Szenen', script: 'Szenen', button: 'Szenen', input_button: 'Szenen', climate: 'Heizung und Klima', sensor: 'Werte', binary_sensor: 'Werte', lock: 'Schlösser', cover: 'Rollos', media_player: 'Medien' };
+const HA_STATE = { on: 'an', off: 'aus', locked: 'versperrt', unlocked: 'offen', open: 'offen', closed: 'zu', unavailable: 'nicht erreichbar', unknown: '–', heat: 'heizt', cool: 'kühlt', auto: 'Automatik', idle: 'bereit', playing: 'spielt', paused: 'Pause', home: 'zu Hause', not_home: 'weg' };
+function haVal(s) {
+  const n = Number(s.state);
+  if (s.state !== '' && !Number.isNaN(n)) return (Math.round(n * 10) / 10).toLocaleString('de-AT') + (s.unit ? ' ' + s.unit : '');
+  return HA_STATE[s.state] || s.state;
+}
+async function viewHaus() {
+  chrome('Zuhause', true);
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Zuhause' }), h('p', { class: 'sub', text: 'Aus Home Assistant' })));
+  main.replaceChildren(card);
+  let data;
+  try { data = await haFn('states'); } catch (err) {
+    card.append(h('p', { class: 'empty', text: err.message }), admin() ? h('p', { class: 'note' }, 'Einrichten in der ', h('a', { href: '#verwaltung', text: 'Familienverwaltung' }), '.') : null); return;
+  }
+  if (!data.states.length) { card.append(h('p', { class: 'empty', text: admin() ? 'Noch keine Geräte freigegeben. Wähle sie in der Familienverwaltung aus.' : 'Noch keine Geräte freigegeben.' })); return; }
+  const groups = {};
+  for (const s of data.states) { const g2 = HA_GROUP[s.id.split('.')[0]] || 'Sonstiges'; (groups[g2] ||= []).push(s); }
+  const doAct = (action, id) => async (e) => {
+    e.currentTarget.disabled = true;
+    try { await haFn(action, { entity_id: id }); } catch (err) { toast(err.message); }
+    render();
+  };
+  for (const [g2, list] of Object.entries(groups)) {
+    card.append(h('p', { class: 'grp', text: g2 }), h('ul', { class: 'list' }, list.map((s) => {
+      const d = s.id.split('.')[0];
+      let ctl = h('span', { class: 'chip' + (s.state === 'on' || s.state === 'unlocked' || s.state === 'open' ? ' on' : ''), text: haVal(s) });
+      if (HA_TOGGLE.includes(d) && s.state !== 'unavailable') ctl = h('button', { class: 'chip' + (s.state === 'on' ? ' on' : ''), type: 'button', 'aria-pressed': String(s.state === 'on'), 'aria-label': s.name + (s.state === 'on' ? ' ausschalten' : ' einschalten'), text: s.state === 'on' ? 'an' : 'aus', onclick: doAct('toggle', s.id) });
+      if (HA_RUN.includes(d) && data.canRun) ctl = h('button', { class: 'btn quiet small', type: 'button', text: 'Start', onclick: doAct('run', s.id) });
+      return h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: s.name })), ctl);
+    })));
+  }
+  card.append(h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => render() })));
+}
+async function haCard() {
+  const hasTok = (await sb.rpc('has_server_secret', { k: 'ha_token' })).data;
+  const url = h('input', { type: 'url', maxlength: 200, value: settings.ha_url || '', placeholder: 'https://….ui.nabu.casa', inputmode: 'url' });
+  const tok = h('input', { type: 'password', autocomplete: 'off', placeholder: hasTok ? 'gespeichert, zum Ändern neu eingeben' : 'Langlebiges Zugriffstoken' });
+  const form = h('form', { class: 'row' }, lab('Adresse von außen', url, 'grow'), lab('Token', tok, 'grow'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const u = url.value.trim().replace(/\/+$/, '');
+    if (u && !/^https:\/\//.test(u)) { toast('Die Adresse muss mit https:// beginnen.'); return; }
+    if (tok.value.trim()) { const { error } = await sb.rpc('set_server_secret', { k: 'ha_token', v: tok.value.trim() }); if (error) { toast('Token nicht gespeichert: ' + error.message); return; } }
+    if (await act(u ? sb.from('settings').upsert({ k: 'ha_url', v: u }) : sb.from('settings').delete().eq('k', 'ha_url'), 'Home Assistant gespeichert.')) await loadBase(true);
+  });
+  let chosen = []; try { chosen = JSON.parse(settings.ha_entities || '[]'); } catch { chosen = []; }
+  const pick = h('div', { class: 'stack' });
+  const openPicker = async (ev) => {
+    ev.currentTarget.disabled = true;
+    let all; try { all = (await haFn('all')).entities; } catch (err) { toast(err.message); ev.currentTarget.disabled = false; return; }
+    const sel = new Set(chosen);
+    const search = h('input', { type: 'search', placeholder: 'Geräte suchen, z. B. Licht oder Wohnzimmer', 'aria-label': 'Geräte suchen' });
+    const ul = h('ul', { class: 'list pick' });
+    const fill = () => {
+      const s = search.value.trim().toLowerCase();
+      const vis = all.filter((x) => sel.has(x.id) || (s && (x.name.toLowerCase().includes(s) || x.id.includes(s)))).slice(0, 80);
+      ul.replaceChildren(...vis.map((x) => {
+        const cb = h('input', { type: 'checkbox', 'aria-label': x.name }); cb.checked = sel.has(x.id);
+        cb.onchange = () => { cb.checked ? sel.add(x.id) : sel.delete(x.id); };
+        return h('li', {}, cb, h('div', { class: 'grow-txt' }, h('strong', { text: x.name }), h('span', { class: 'meta', text: x.id + ' · ' + haVal(x) })));
+      }));
+      if (!vis.length) ul.append(h('li', {}, h('p', { class: 'empty', text: s ? 'Nichts gefunden.' : 'Tippe oben einen Suchbegriff ein.' })));
+    };
+    search.addEventListener('input', fill); fill();
+    pick.replaceChildren(search, ul, h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', text: 'Auswahl speichern', onclick: async () => {
+      if (await act(sb.from('settings').upsert({ k: 'ha_entities', v: JSON.stringify([...sel]) }), `${sel.size} Geräte freigegeben.`)) await loadBase(true);
+    } })));
+  };
+  const ready = settings.ha_url && hasTok;
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Home Assistant' }), h('p', { class: 'sub', text: ready ? `${chosen.length} Geräte freigegeben` : 'Noch nicht verbunden' })), form,
+    h('p', { class: 'note', text: 'Den Token erstellst du in Home Assistant unter Profil → Sicherheit → Langlebige Zugriffstoken. Er wird nur auf dem Server gespeichert und ist in der App nicht lesbar.' }),
+    ready ? h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', text: 'Geräte auswählen', onclick: openPicker })) : null, pick,
+    h('p', { class: 'note', text: 'Lichter und Schalter kann die ganze Familie schalten, Szenen nur ihr Eltern. Schlösser und Heizung werden nur angezeigt.' }));
+}
+
 /* Schreiben: speichern, Fehler zeigen, neu zeichnen */
 async function act(promise, okMsg) {
   const { error } = await promise;
@@ -859,7 +949,7 @@ async function render() {
     if (!session) return viewLogin(loginError);
     setStatus('');
     await loadBase();
-    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
