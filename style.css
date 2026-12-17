@@ -224,3 +224,8 @@ input[type="time"] { font: inherit; font-size: 16px; color: var(--ink); backgrou
 .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .grow-txt strong a { color: inherit; text-decoration: none; }
 .grow-txt strong a:hover { text-decoration: underline; }
+input[type="email"] { font: inherit; font-size: 16px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; width: 100%; }
+.list li.acc { flex-wrap: wrap; }
+.list li.acc .grow-txt { flex: 1 1 100%; }
+.list li.acc .w-date { flex: 1 1 120px; }
+.tile > a span { hyphens: auto; }

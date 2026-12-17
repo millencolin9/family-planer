@@ -22,6 +22,16 @@ const ICONS = {
   edit: '<path d="M5 19l1-4 9.5-9.5 3 3L9 18z"/>',
   copy: '<rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   upload: '<path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/>',
+  gear: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+  cloud: '<path d="M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 8.5 4.8 4.8 0 0 1 17.5 18z"/>',
+  rain: '<path d="M7 14a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 4.5 4.8 4.8 0 0 1 17.5 14zM8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',
+  flake: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/>',
+  bolt: '<path d="M7 14a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 4.5 4.8 4.8 0 0 1 17.5 14zM12 13l-2 4h3l-1 4"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
+  eyeoff: '<path d="M3 3l18 18M10 6a9 9 0 0 1 2-.5C18 5.5 21.5 12 21.5 12a14 14 0 0 1-3 3.6M6.4 7.4A14 14 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 3.2-.6"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/>',
 };
 function icon(n) {
@@ -111,12 +121,12 @@ function chrome(title, back) {
   $('#date').textContent = fmtLong.format(new Date());
   const b = $('#back'); b.hidden = !back; b.replaceChildren(icon('back'), 'Start');
   const meta = session.user.user_metadata || {};
-  $('#me').textContent = meta.full_name?.split(' ')[0] || session.user.email;
+  $('#me').textContent = (me?.member_id && memberName(me.member_id)) || meta.full_name?.split(' ')[0] || session.user.email;
 }
-function tile({ key, label, route, href, ic, primary, badge }) {
+function tile({ key, cls, label, route, href, ic, primary, badge }) {
   const inner = [icon(ic), h('span', { text: label })];
   const a = route ? h('a', { href: '#' + route }, inner) : h('a', { href, target: '_blank', rel: 'noopener' }, inner);
-  return h('li', { class: 'tile t-' + key + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
+  return h('li', { class: 'tile t-' + (cls || key) + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
 }
 function eventRow(e) {
   const time = e.allDay ? 'ganztägig' : `${hm(e.start)}–${hm(e.end)}`;
@@ -128,8 +138,20 @@ function eventRow(e) {
 }
 
 async function q(promise) { const { data, error } = await promise; if (error) throw error; return data; }
-let members = [];
-async function loadMembers() { if (!members.length) members = await q(sb.from('members').select('id,name,is_kid').order('sort')); }
+let members = [], me = null, settings = {}, prefs = {}, links = [];
+async function loadBase(force) {
+  if (me && !force) return;
+  const email = session.user.email.toLowerCase();
+  const [m, acc, st, pf, ln] = await Promise.all([
+    q(sb.from('members').select('id,name,is_kid,sort').order('sort')),
+    q(sb.from('allowed_emails').select('email,role,member_id').eq('email', email).maybeSingle()),
+    q(sb.from('settings').select('k,v')), q(sb.from('prefs').select('k,v')), q(sb.from('links').select('*').order('id'))]);
+  members = m; me = acc || { role: 'kind', member_id: null }; links = ln;
+  settings = Object.fromEntries(st.map((r) => [r.k, r.v])); prefs = Object.fromEntries(pf.map((r) => [r.k, r.v]));
+}
+const adult = () => me && me.role !== 'kind';
+const admin = () => me && me.role === 'admin';
+async function setPref(k, v) { prefs[k] = v; await save(sb.from('prefs').upsert({ user_id: session.user.id, k, v })); }
 const memberName = (id) => members.find((m) => m.id === id)?.name || '';
 
 async function viewStart() {
@@ -148,20 +170,165 @@ async function viewStart() {
     if (!(err instanceof NeedGoogle)) throw err;
     todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: connectGoogle }, icon('cal'), 'Google Kalender verbinden'));
   }
+  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : tile(t)));
   main.replaceChildren(h('div', { class: 'stack' },
-    h('ul', { class: 'tiles' },
-      tile({ key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal', primary: true }),
-      tile({ key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' }),
-      tile({ key: 'todo', label: 'To-do', route: 'todo', ic: 'check', badge: openTodos.length || null }),
-      tile({ key: 'stundenplan', label: 'Stundenplan', route: 'stundenplan', ic: 'grid' }),
-      tile({ key: 'essen', label: 'Essen', route: 'essen', ic: 'food' }),
-      tile({ key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' }),
-      tile({ key: 'nummern', label: 'Nummern', route: 'nummern', ic: 'phone' }),
-      tile({ key: 'gcal', label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' })),
+    tiles,
     h('section', { class: 'card' },
       h('header', {}, h('h2', { text: 'Heute' }), h('a', { class: 'sub', href: '#kalender', text: 'Woche und neuer Termin' })),
       todayBox,
       h('p', { class: 'sub' }, icon('food'), ' Essen: ', h('strong', { text: meal?.text || 'noch offen' })))));
+}
+
+/* ---------- Kacheln ---------- */
+function allTiles(openCount) {
+  const t = [
+    { key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal', primary: true },
+    { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
+    { key: 'todo', label: 'To-do', route: 'todo', ic: 'check', badge: openCount || null },
+    { key: 'stundenplan', label: 'Stundenplan', route: 'stundenplan', ic: 'grid' },
+    { key: 'essen', label: 'Essen', route: 'essen', ic: 'food' },
+    adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
+    { key: 'nummern', label: 'Nummern', route: 'nummern', ic: 'phone' },
+    { key: 'wetter', label: 'Wetter', ic: 'sun' },
+    { key: 'gcal', label: 'Google Kalender', href: 'https://calendar.google.com/calendar/r', ic: 'cal' },
+    ...links.map((l) => ({ key: 'link-' + l.id, cls: 'link', label: l.label, href: l.url, ic: 'link' })),
+    { key: 'verwaltung', label: adult() ? 'Familienverwaltung' : 'Einstellungen', route: 'verwaltung', ic: 'gear' },
+  ].filter(Boolean);
+  return t;
+}
+function orderedTiles(openCount) {
+  const t = allTiles(openCount), order = prefs.tiles?.order || [], hidden = prefs.tiles?.hidden || [];
+  const pos = (k) => { const i = order.indexOf(k); return i < 0 ? 1000 + t.findIndex((x) => x.key === k) : i; };
+  return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
+}
+
+/* ---------- Wetter ---------- */
+const WX_ICON = (c) => c === 0 || c === 1 ? 'sun' : c <= 3 || c === 45 || c === 48 ? 'cloud' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'flake' : c >= 95 ? 'bolt' : 'rain';
+const WX_TEXT = (c) => c === 0 ? 'klar' : c === 1 ? 'heiter' : c === 2 ? 'wolkig' : c === 3 ? 'bedeckt' : c === 45 || c === 48 ? 'Nebel' : c >= 95 ? 'Gewitter' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'Schnee' : 'Regen';
+let W = null, wAt = 0, wLoading = false;
+async function loadWeather() {
+  if (wLoading || (W && Date.now() - wAt < 10 * 60e3)) return;
+  wLoading = true;
+  try {
+    const station = (settings.wu_station || 'IGSSEN4').replace(/[^A-Za-z0-9]/g, ''), key = settings.wu_key;
+    let cur = null, lat = 46.991, lon = 15.492;
+    if (key) {
+      const r = await fetch(`https://api.weather.com/v2/pws/observations/current?stationId=${station}&format=json&units=m&numericPrecision=decimal&apiKey=${encodeURIComponent(key)}`);
+      if (r.ok) {
+        const o = (await r.json()).observations?.[0];
+        if (o?.metric) { cur = { temp: o.metric.temp, hum: o.humidity, wind: o.metric.windSpeed, rain: o.metric.precipTotal, source: 'station' }; lat = o.lat ?? lat; lon = o.lon ?? lon; }
+      }
+    }
+    const f = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Europe%2FVienna&forecast_days=2`)).json();
+    if (!cur) cur = { temp: f.current.temperature_2m, hum: f.current.relative_humidity_2m, wind: f.current.wind_speed_10m, source: 'forecast' };
+    cur.code = f.current.weather_code;
+    const d = f.daily, day = (i) => ({ code: d.weather_code[i], tmin: Math.round(d.temperature_2m_min[i]), tmax: Math.round(d.temperature_2m_max[i]), pop: d.precipitation_probability_max?.[i] });
+    W = { station, link: 'https://www.wunderground.com/dashboard/pws/' + station, current: cur, today: day(0), tomorrow: day(1) };
+  } catch { if (!W) W = { error: true }; }
+  wAt = Date.now(); wLoading = false;
+  if (!location.hash || location.hash === '#start') { const el = document.querySelector('.tile.wx'); if (el) el.replaceWith(weatherTile()); }
+}
+function weatherTile() {
+  loadWeather();
+  const href = W?.link || 'https://www.wunderground.com/dashboard/pws/' + (settings.wu_station || 'IGSSEN4');
+  let big, sub;
+  if (!W) { big = '...'; sub = 'lädt'; }
+  else if (W.error) { big = '–'; sub = 'nicht erreichbar'; }
+  else {
+    big = String(Math.round(W.current.temp)).replace('-', '−') + '°';
+    sub = 'Morgen ' + W.tomorrow.tmin + ' bis ' + W.tomorrow.tmax + '°' + (W.tomorrow.pop != null ? ', ' + W.tomorrow.pop + ' % Regen' : ', ' + WX_TEXT(W.tomorrow.code));
+  }
+  const a = h('a', { href, target: '_blank', rel: 'noopener', title: W?.current?.source === 'station' ? 'Deine Wetterstation ' + W.station : 'Vorhersage (Open-Meteo)' },
+    h('span', { class: 'wx-top' }, icon(W?.current ? WX_ICON(W.current.code) : 'cloud'), h('strong', { class: 'wx-now', text: big })), h('span', { class: 'wx-sub', text: sub }));
+  return h('li', { class: 'tile wx t-wetter' }, a);
+}
+
+/* ---------- Verwaltung ---------- */
+async function viewVerwaltung() {
+  chrome(adult() ? 'Familienverwaltung' : 'Einstellungen', true);
+  const cards = [themeCard(), tilesCard()];
+  if (admin()) cards.push(await familyCard(), weatherCard());
+  if (adult()) cards.push(linksCard());
+  main.replaceChildren(h('div', { class: 'cols' }, cards));
+}
+function themeCard() {
+  const cur = localStorage.getItem('fp-theme') || 'auto';
+  const chips = h('div', { class: 'chips' }, [['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => h('button', { class: 'chip' + (cur === k ? ' on' : ''), type: 'button', text: t, onclick: () => {
+    if (k === 'auto') { localStorage.removeItem('fp-theme'); document.documentElement.removeAttribute('data-theme'); } else { localStorage.setItem('fp-theme', k); document.documentElement.setAttribute('data-theme', k); }
+    render();
+  } })));
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Darstellung' }), h('p', { class: 'sub', text: 'Gilt nur für dieses Gerät' })), chips,
+    h('p', { class: 'note', text: 'Automatisch folgt der Einstellung deines Geräts.' }));
+}
+function tilesCard() {
+  const list = orderedTiles(0), hidden = new Set(prefs.tiles?.hidden || []);
+  const persist = (order) => setPref('tiles', { order, hidden: [...hidden] }).then(render);
+  const ul = h('ul', { class: 'list' }, list.map((t, i) => h('li', {},
+    icon(t.ic), h('div', { class: 'grow-txt' }, h('strong', { text: t.label }), t.hidden ? h('span', { class: 'meta', text: 'ausgeblendet' }) : null),
+    h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' nach oben', disabled: i === 0, onclick: () => { const o = list.map((x) => x.key); [o[i - 1], o[i]] = [o[i], o[i - 1]]; persist(o); } }, icon('up')),
+    h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' nach unten', disabled: i === list.length - 1, onclick: () => { const o = list.map((x) => x.key); [o[i + 1], o[i]] = [o[i], o[i + 1]]; persist(o); } }, icon('down')),
+    t.key === 'verwaltung' ? h('span', { class: 'iconbtn' }) : h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + (t.hidden ? ' einblenden' : ' ausblenden'), onclick: () => { hidden.has(t.key) ? hidden.delete(t.key) : hidden.add(t.key); persist(list.map((x) => x.key)); } }, icon(t.hidden ? 'eyeoff' : 'eye')))));
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Ansicht ändern' }), h('p', { class: 'sub', text: 'Kacheln anordnen und ausblenden, nur für dich' })), ul);
+}
+const ROLES = { admin: 'Admin', eltern: 'Eltern', kind: 'Kind' };
+async function familyCard() {
+  const accs = await q(sb.from('allowed_emails').select('email,role,member_id').order('email'));
+  const ul = h('ul', { class: 'list' }, accs.map((a) => {
+    const role = h('select', { 'aria-label': 'Rolle von ' + a.email, disabled: a.email === session.user.email.toLowerCase() }, Object.entries(ROLES).map(([k, t]) => { const o = h('option', { value: k, text: t }); if (k === a.role) o.selected = true; return o; }));
+    role.onchange = () => act(sb.from('allowed_emails').update({ role: role.value }).eq('email', a.email), 'Rolle geändert.').then(() => loadBase(true));
+    const who = h('select', { 'aria-label': 'Person von ' + a.email }, h('option', { value: '', text: '–' }), members.map((m) => { const o = h('option', { value: String(m.id), text: m.name }); if (m.id === a.member_id) o.selected = true; return o; }));
+    who.onchange = () => act(sb.from('allowed_emails').update({ member_id: who.value ? +who.value : null }).eq('email', a.email));
+    return h('li', { class: 'acc' }, h('div', { class: 'grow-txt' }, h('strong', { text: memberName(a.member_id) || a.email }), h('span', { class: 'meta', text: a.email })),
+      h('div', { class: 'w-date' }, who), h('div', { class: 'w-date' }, role),
+      a.email === session.user.email.toLowerCase() ? h('span', { class: 'iconbtn' }) : h('button', { class: 'iconbtn del', type: 'button', 'aria-label': a.email + ' entfernen', onclick: () => {
+        if (confirm(`${a.email} den Zugang entziehen?`)) act(sb.from('allowed_emails').delete().eq('email', a.email), 'Zugang entfernt.');
+      } }, icon('x')));
+  }));
+  const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'z. B. Oma' });
+  const email = h('input', { type: 'email', maxlength: 190, required: true, placeholder: 'name@gmail.com', autocomplete: 'off' });
+  const role = h('select', {}, h('option', { value: 'eltern', text: 'Eltern' }), h('option', { value: 'kind', text: 'Kind' }));
+  const form = h('form', { class: 'row' }, lab('Name', name, 'grow'), lab('Google-Adresse', email, 'grow'), lab('Rolle', role, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Freischalten' }));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const n = name.value.trim(), mail = email.value.trim().toLowerCase();
+    let m = members.find((x) => x.name.toLowerCase() === n.toLowerCase());
+    if (!m) {
+      const { data, error } = await sb.from('members').insert({ name: n, is_kid: role.value === 'kind', sort: members.length + 1 }).select().single();
+      if (error) { toast('Das hat nicht geklappt: ' + error.message); return; }
+      m = data;
+    }
+    if (await act(sb.from('allowed_emails').insert({ email: mail, role: role.value, member_id: m.id }), n + ' ist freigeschaltet.')) await loadBase(true);
+  });
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Familie und Zugänge' }), h('p', { class: 'sub', text: 'Nur diese Google-Adressen kommen hinein' })), ul, form,
+    h('p', { class: 'note', text: 'Admin: alles inklusive dieser Seite. Eltern: alles außer Familie und Wetter-Einstellungen. Kinder: keine Gefriertruhe, Essen, Nummern und Stundenplan nur ansehen, To-dos nur eigene und gemeinsame. Das prüft die Datenbank, nicht nur die Oberfläche.' }));
+}
+function weatherCard() {
+  const station = h('input', { type: 'text', maxlength: 20, value: settings.wu_station || 'IGSSEN4' });
+  const key = h('input', { type: 'password', maxlength: 64, autocomplete: 'off', placeholder: settings.wu_key ? 'gespeichert, zum Ändern neu eingeben' : 'API-Schlüssel von Wunderground' });
+  const form = h('form', { class: 'row' }, lab('Station', station, 'w-date'), lab('API-Schlüssel', key, 'grow'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const rows = [{ k: 'wu_station', v: station.value.trim().replace(/[^A-Za-z0-9]/g, '') }];
+    if (key.value.trim()) rows.push({ k: 'wu_key', v: key.value.trim() });
+    W = null; wAt = 0;
+    if (await act(sb.from('settings').upsert(rows), 'Wetter-Einstellungen gespeichert.')) await loadBase(true);
+  });
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Wetter' }), h('p', { class: 'sub', text: settings.wu_key ? 'Station verbunden' : 'Ohne Schlüssel: Vorhersage von Open-Meteo' })), form,
+    h('p', { class: 'note' }, 'Den Schlüssel findest du auf wunderground.com unter ', h('a', { href: 'https://www.wunderground.com/member/api-keys', target: '_blank', rel: 'noopener', text: 'Mitglied → API Keys' }), '. Er ist für Stationsbesitzer kostenlos. Die Vorhersage für morgen kommt immer von Open-Meteo.'),
+    settings.wu_key ? h('div', {}, h('button', { class: 'btn quiet small', type: 'button', text: 'Schlüssel entfernen', onclick: async () => { W = null; wAt = 0; if (await act(sb.from('settings').delete().eq('k', 'wu_key'), 'Schlüssel entfernt.')) await loadBase(true); } })) : null);
+}
+function linksCard() {
+  const ul = h('ul', { class: 'list' }, links.length ? links.map((l) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: l.label }), h('span', { class: 'meta', text: l.url })),
+    h('button', { class: 'iconbtn del', type: 'button', 'aria-label': l.label + ' entfernen', onclick: async () => { if (await act(sb.from('links').delete().eq('id', l.id))) await loadBase(true); } }, icon('x')))) : h('li', {}, h('p', { class: 'empty', text: 'Keine eigenen Links.' })));
+  const label = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'z. B. Schule' });
+  const url = h('input', { type: 'url', required: true, placeholder: 'https://...' });
+  const form = h('form', { class: 'row' }, lab('Name', label, 'grow'), lab('Adresse', url, 'grow'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!url.value.trim().startsWith('https://')) { toast('Die Adresse muss mit https:// beginnen.'); return; }
+    if (await act(sb.from('links').insert({ label: label.value.trim(), url: url.value.trim() }))) await loadBase(true);
+  });
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Eigene Links' }), h('p', { class: 'sub', text: 'Erscheinen als Kacheln für alle' })), ul, form);
 }
 
 /* ---------- To-do ---------- */
@@ -170,7 +337,7 @@ async function viewTodo() {
   chrome('To-do', true);
   const todos = await q(sb.from('todos').select('*').order('done').order('due', { nullsFirst: false }).order('id'));
   const title = h('input', { type: 'text', maxlength: 120, required: true, placeholder: 'z. B. Zimmer aufräumen' });
-  const who = h('select', {}, h('option', { value: '', text: 'Alle' }), members.map((m) => h('option', { value: String(m.id), text: m.name })));
+  const who = h('select', {}, h('option', { value: '', text: 'Alle' }), members.filter((m) => adult() || m.id === me.member_id).map((m) => h('option', { value: String(m.id), text: m.name })));
   const due = h('input', { type: 'date' });
   const form = h('form', { class: 'row' }, lab('Aufgabe', title, 'grow'), lab('Wer', who, 'grow'), lab('Bis', due, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
   form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('todos').insert({ title: title.value.trim(), member_id: who.value ? +who.value : null, due: due.value || null })); });
@@ -204,14 +371,14 @@ async function viewEssen() {
   const todayKey = ymd(new Date());
   const list = h('div', { class: 'meals' }, DAYS.map((d, i) => {
     const day = addDays(mon, i), key = ymd(day), t = M[key] || '';
-    const inp = h('input', { type: 'text', maxlength: 120, value: t, placeholder: 'noch offen', 'aria-label': 'Essen am ' + d[1] });
+    const inp = adult() ? h('input', { type: 'text', maxlength: 120, value: t, placeholder: 'noch offen', 'aria-label': 'Essen am ' + d[1] }) : h('span', { class: 'meal-text', text: t || 'noch offen' });
     inp.onchange = () => { const v = inp.value.trim(); act(v ? sb.from('meals').upsert({ day: key, text: v }) : sb.from('meals').delete().eq('day', key), 'Gespeichert.'); };
     const link = t ? h('a', { class: 'iconbtn', target: '_blank', rel: 'noopener', title: 'In Google Kalender eintragen', 'aria-label': 'In Google Kalender eintragen',
       href: 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('Essen: ' + t) + '&dates=' + key.replace(/-/g, '') + '/' + ymd(addDays(day, 1)).replace(/-/g, '') }, icon('cal')) : h('span');
     return h('div', { class: 'meal' + (key === todayKey ? ' today' : '') }, h('b', {}, d[0], h('small', { text: `${day.getDate()}.${day.getMonth() + 1}.` })), inp, link);
   }));
   const nav = (n) => () => { mealWeek += n; render(); };
-  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Essensplan' }), h('p', { class: 'sub', text: 'Gemeinsam für alle' })),
+  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Essensplan' }), h('p', { class: 'sub', text: adult() ? 'Gemeinsam für alle' : 'Nur ansehen' })),
     h('div', { class: 'weekbar' },
       h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Vorige Woche', onclick: nav(-1) }, icon('back')),
       h('strong', { text: `KW ${isoWeek(mon)} · ${fmtShort.format(mon)} bis ${fmtShort.format(addDays(mon, 6))}` }),
@@ -277,10 +444,10 @@ async function viewNummern() {
   for (const g2 of GROUPS) {
     const list = contacts.filter((c) => c.grp === g2); if (!list.length) continue;
     body.append(h('div', {}, h('p', { class: 'grp', text: g2 }), h('ul', { class: 'list' }, list.map((c) =>
-      numRow(c.name, c.note, c.phone, h('button', { class: 'iconbtn del', type: 'button', 'aria-label': c.name + ' löschen', onclick: () => act(sb.from('contacts').delete().eq('id', c.id)) }, icon('x')))))));
+      numRow(c.name, c.note, c.phone, adult() && h('button', { class: 'iconbtn del', type: 'button', 'aria-label': c.name + ' löschen', onclick: () => act(sb.from('contacts').delete().eq('id', c.id)) }, icon('x')))))));
   }
   main.replaceChildren(h('div', { class: 'cols' },
-    h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Nummern' })), form, body),
+    h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Nummern' })), adult() ? form : null, body),
     h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Notruf' }), h('p', { class: 'sub', text: 'Österreich' })), h('ul', { class: 'list' }, EMERG.map((e) => numRow(e[0], '', e[1]))))));
 }
 
@@ -309,7 +476,8 @@ async function viewStundenplan() {
     if (file) await sb.storage.from('stundenplan').remove([file.path]);
     act(sb.from('tt_files').upsert({ member_id: selKid, path, mime: f.type, orig: f.name, uploaded_at: new Date().toISOString() }), 'Stundenplan hochgeladen.');
   };
-  card.append(h('div', { class: 'btns' },
+  if (!adult()) ttEditing = false;
+  if (adult()) card.append(h('div', { class: 'btns' },
     h('button', { class: 'btn quiet small', type: 'button', onclick: () => { ttEditing = !ttEditing; render(); } }, icon('edit'), ttEditing ? 'Fertig' : 'Bearbeiten'),
     h('button', { class: 'btn quiet small', type: 'button', onclick: () => fileInput.click() }, icon('upload'), 'Foto oder PDF hochladen'), fileInput));
   const todayIdx = (new Date().getDay() + 6) % 7;
@@ -344,7 +512,7 @@ async function viewStundenplan() {
     if (isImg && url) card.append(h('div', { class: 'tt' }, h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img', { src: url, alt: 'Stundenplan der Schule' }))));
     card.append(h('div', { class: 'btns' },
       url ? h('a', { class: 'btn quiet small', href: url, target: '_blank', rel: 'noopener' }, icon('link'), isImg ? 'Bild groß öffnen' : 'PDF öffnen') : null,
-      h('button', { class: 'btn quiet small', type: 'button', text: 'Datei entfernen', onclick: async () => {
+      adult() && h('button', { class: 'btn quiet small', type: 'button', text: 'Datei entfernen', onclick: async () => {
         if (!confirm('Datei wirklich entfernen?')) return;
         await sb.storage.from('stundenplan').remove([file.path]);
         act(sb.from('tt_files').delete().eq('member_id', selKid), 'Datei entfernt.');
@@ -451,8 +619,8 @@ async function render() {
   try {
     if (!session) return viewLogin(loginError);
     setStatus('');
-    await loadMembers();
-    const V = { '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': viewTruhe, '#nummern': viewNummern, '#stundenplan': viewStundenplan };
+    await loadBase();
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
@@ -464,7 +632,7 @@ const params = new URLSearchParams(location.search + '&' + location.hash.slice(1
 const loginError = params.get('error_description') ? 'Login abgelehnt: ' + params.get('error_description') : null;
 if (params.get('error_description')) history.replaceState(null, '', location.pathname);
 
-$('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); sb.auth.signOut(); };
+$('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut(); };
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 sb.auth.onAuthStateChange((_e, s) => {
