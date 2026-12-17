@@ -23,6 +23,9 @@
   <div class="check ok"><span class="dot"></span><div><strong>Hosting</strong><br>Diese Seite wird ausgeliefert. ✔</div></div>
   <div class="check" id="sb"><span class="dot"></span><div><strong>Supabase</strong><br><span id="sb-msg">Prüfe Verbindung…</span></div></div>
 
+  <div class="check" id="auth"><span class="dot"></span><div style="flex:1"><strong>Login</strong><br><span id="auth-msg">Nicht angemeldet.</span></div>
+    <button id="login" hidden>Mit Google anmelden</button><button id="logout" hidden>Abmelden</button></div>
+
   <p class="muted">Build: <code id="build">lokal</code></p>
 
   <script type="module">
@@ -39,9 +42,33 @@
         const r = await fetch(`${base}/auth/v1/health`, { headers: { apikey: SUPABASE_ANON_KEY } });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         set(true, `Verbunden mit ${new URL(SUPABASE_URL).host} ✔`);
+        await setupAuth(base);
       } catch (e) {
         set(false, `Keine Verbindung: ${e.message}`);
       }
+    }
+
+    async function setupAuth(base) {
+      const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+      const supabase = createClient(base, SUPABASE_ANON_KEY);
+      const authBox = document.getElementById('auth'), authMsg = document.getElementById('auth-msg');
+      const loginBtn = document.getElementById('login'), logoutBtn = document.getElementById('logout');
+      const render = (session) => {
+        const user = session?.user;
+        authBox.classList.toggle('ok', !!user);
+        authMsg.textContent = user ? `Angemeldet als ${user.email} ✔` : 'Nicht angemeldet.';
+        loginBtn.hidden = !!user; logoutBtn.hidden = !user;
+      };
+      loginBtn.onclick = async () => {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: { redirectTo: location.origin + location.pathname },
+        });
+        if (error) { authBox.classList.add('fail'); authMsg.textContent = `Login-Fehler: ${error.message}`; }
+      };
+      logoutBtn.onclick = () => supabase.auth.signOut();
+      supabase.auth.onAuthStateChange((_e, session) => render(session));
+      render((await supabase.auth.getSession()).data.session);
     }
   </script>
 </body>
