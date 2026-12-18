@@ -42,7 +42,7 @@ Deno.serve(async (req) => {
     if (!r.ok) throw new Error('ha_' + r.status);
     return r.json();
   };
-  const slim = (s: any) => ({ id: s.entity_id, name: s.attributes?.friendly_name || s.entity_id, state: s.state, unit: s.attributes?.unit_of_measurement || '', cls: s.attributes?.device_class || '' });
+  const slim = (s: any) => ({ id: s.entity_id, name: s.attributes?.friendly_name || s.entity_id, state: s.state, unit: s.attributes?.unit_of_measurement || '', cls: s.attributes?.device_class || '', cur: s.attributes?.current_temperature ?? null, target: s.attributes?.temperature ?? null });
 
   try {
     if (body.action === 'all') {

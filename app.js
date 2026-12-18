@@ -198,7 +198,7 @@ async function viewStart() {
     if (!(err instanceof NeedGoogle)) throw err;
     todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: connectGoogle }, icon('cal'), 'Google Kalender verbinden'));
   }
-  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : tile(t)));
+  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : t.key === 'haus' ? haTile() : tile(t)));
   main.replaceChildren(h('div', { class: 'stack' },
     tiles,
     h('section', { class: 'card' },
@@ -774,38 +774,91 @@ async function haFn(action, extra) {
 }
 const HA_TOGGLE = ['light', 'switch', 'fan', 'input_boolean'], HA_RUN = ['scene', 'script', 'button', 'input_button'];
 const HA_GROUP = { light: 'Licht', switch: 'Schalter', fan: 'Schalter', input_boolean: 'Schalter', scene: 'Szenen', script: 'Szenen', button: 'Szenen', input_button: 'Szenen', climate: 'Heizung und Klima', sensor: 'Werte', binary_sensor: 'Werte', lock: 'Schlösser', cover: 'Rollos', media_player: 'Medien' };
-const HA_STATE = { on: 'an', off: 'aus', locked: 'versperrt', unlocked: 'offen', open: 'offen', closed: 'zu', unavailable: 'nicht erreichbar', unknown: '–', heat: 'heizt', cool: 'kühlt', auto: 'Automatik', idle: 'bereit', playing: 'spielt', paused: 'Pause', home: 'zu Hause', not_home: 'weg' };
+const HA_STATE = { on: 'an', off: 'aus', locked: 'versperrt', unlocked: 'aufgesperrt', open: 'offen', closed: 'zu', unavailable: 'nicht erreichbar', unknown: '–', heat: 'heizt', cool: 'kühlt', auto: 'Automatik', idle: 'bereit', playing: 'spielt', paused: 'Pause', home: 'zu Hause', not_home: 'weg' };
 function haVal(s) {
   const n = Number(s.state);
   if (s.state !== '' && !Number.isNaN(n)) return (Math.round(n * 10) / 10).toLocaleString('de-AT') + (s.unit ? ' ' + s.unit : '');
   return HA_STATE[s.state] || s.state;
 }
+let haCache = null, haAt = 0;
+async function haStates(force) {
+  if (!force && haCache && Date.now() - haAt < 60e3) return haCache;
+  haCache = await haFn('states'); haAt = Date.now(); return haCache;
+}
+const haLabels = () => { try { return JSON.parse(settings.ha_labels || '{}'); } catch { return {}; } };
+const haName = (s) => haLabels()[s.id] || s.name;
+const isOpening = (s) => s.id.startsWith('binary_sensor.') && (/window|door|opening|garage/.test(s.cls) || /fenster|tur|tuer|door|window/.test(s.id));
+function haPower(s) {
+  const n = Number(s.state); if (Number.isNaN(n)) return haVal(s);
+  if (s.unit === 'W' && Math.abs(n) >= 1000) return (Math.round(n / 100) / 10).toLocaleString('de-AT') + ' kW';
+  if (s.unit === 'W') return Math.round(n).toLocaleString('de-AT') + ' W';
+  if (s.unit === '°C') return (Math.round(n * 10) / 10).toLocaleString('de-AT') + '°';
+  return haVal(s);
+}
+function haSummary(states) {
+  const rooms = states.filter((s) => s.id.startsWith('climate.') && s.cur != null);
+  const inside = rooms.length ? rooms.reduce((n, s) => n + Number(s.cur), 0) / rooms.length : null;
+  const open = states.filter((s) => isOpening(s) && s.state === 'on');
+  const lights = states.filter((s) => s.id.startsWith('light.') && s.state === 'on');
+  return { inside, open, lights };
+}
+function haTile() {
+  const t = h('li', { class: 'tile wx t-haus' });
+  const fill = (big, sub) => t.replaceChildren(h('a', { href: '#haus' }, h('span', { class: 'wx-top' }, icon('home'), h('strong', { class: 'wx-now', text: big })), h('span', { class: 'wx-sub', text: sub })));
+  fill('…', 'Zuhause');
+  haStates().then((d) => {
+    const { inside, open, lights } = haSummary(d.states);
+    fill(inside != null ? (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°' : 'Zuhause',
+      [inside != null ? 'innen' : null, open.length ? `${open.length} offen` : 'alles zu', lights.length ? `${lights.length} Licht an` : null].filter(Boolean).join(' · '));
+  }).catch(() => fill('Zuhause', 'nicht erreichbar'));
+  return t;
+}
 async function viewHaus() {
   chrome('Zuhause', true);
-  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Zuhause' }), h('p', { class: 'sub', text: 'Aus Home Assistant' })));
-  main.replaceChildren(card);
+  const wrap = h('div', { class: 'stack' });
+  main.replaceChildren(wrap);
   let data;
-  try { data = await haFn('states'); } catch (err) {
-    card.append(h('p', { class: 'empty', text: err.message }), admin() ? h('p', { class: 'note' }, 'Einrichten in der ', h('a', { href: '#verwaltung', text: 'Familienverwaltung' }), '.') : null); return;
+  try { data = await haStates(true); } catch (err) {
+    wrap.append(h('section', { class: 'card' }, h('p', { class: 'empty', text: err.message }), admin() ? h('p', { class: 'note' }, 'Einrichten in der ', h('a', { href: '#verwaltung', text: 'Familienverwaltung' }), '.') : null)); return;
   }
-  if (!data.states.length) { card.append(h('p', { class: 'empty', text: admin() ? 'Noch keine Geräte freigegeben. Wähle sie in der Familienverwaltung aus.' : 'Noch keine Geräte freigegeben.' })); return; }
-  const groups = {};
-  for (const s of data.states) { const g2 = HA_GROUP[s.id.split('.')[0]] || 'Sonstiges'; (groups[g2] ||= []).push(s); }
+  const S = data.states;
+  if (!S.length) { wrap.append(h('section', { class: 'card' }, h('p', { class: 'empty', text: 'Noch keine Geräte freigegeben.' }))); return; }
   const doAct = (action, id) => async (e) => {
     e.currentTarget.disabled = true;
     try { await haFn(action, { entity_id: id }); } catch (err) { toast(err.message); }
-    render();
+    haCache = null; render();
   };
-  for (const [g2, list] of Object.entries(groups)) {
-    card.append(h('p', { class: 'grp', text: g2 }), h('ul', { class: 'list' }, list.map((s) => {
-      const d = s.id.split('.')[0];
-      let ctl = h('span', { class: 'chip' + (s.state === 'on' || s.state === 'unlocked' || s.state === 'open' ? ' on' : ''), text: haVal(s) });
-      if (HA_TOGGLE.includes(d) && s.state !== 'unavailable') ctl = h('button', { class: 'chip' + (s.state === 'on' ? ' on' : ''), type: 'button', 'aria-pressed': String(s.state === 'on'), 'aria-label': s.name + (s.state === 'on' ? ' ausschalten' : ' einschalten'), text: s.state === 'on' ? 'an' : 'aus', onclick: doAct('toggle', s.id) });
-      if (HA_RUN.includes(d) && data.canRun) ctl = h('button', { class: 'btn quiet small', type: 'button', text: 'Start', onclick: doAct('run', s.id) });
-      return h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: s.name })), ctl);
-    })));
-  }
-  card.append(h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => render() })));
+  const dom = (s) => s.id.split('.')[0];
+  const { inside, open } = haSummary(S);
+  // Überblick: Werte, Schlösser, Fenster
+  const stats = [];
+  if (inside != null) stats.push(['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume']);
+  for (const s of S.filter((x) => dom(x) === 'sensor')) stats.push([haName(s), haPower(s), '']);
+  for (const s of S.filter((x) => dom(x) === 'lock')) stats.push([haName(s), HA_STATE[s.state] || s.state, '', s.state === 'unlocked']);
+  const openings = S.filter(isOpening);
+  if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
+  wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
+    h('div', { class: 'score' }, stats.map(([l, v, sub, warn]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null)))));
+  // Räume
+  const rooms = S.filter((s) => dom(s) === 'climate');
+  if (rooms.length) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Räume' }), h('p', { class: 'sub', text: 'Temperatur jetzt und eingestellt' })),
+    h('ul', { class: 'list' }, rooms.map((s) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: haName(s) })),
+      h('span', { class: 'num', text: s.cur != null ? (Math.round(s.cur * 10) / 10).toLocaleString('de-AT') + '°' : HA_STATE[s.state] || s.state }),
+      s.target != null ? h('span', { class: 'chip', text: 'Ziel ' + Number(s.target).toLocaleString('de-AT') + '°' } ) : null)))));
+  // Licht und Schalter
+  const sw = S.filter((s) => HA_TOGGLE.includes(dom(s)));
+  if (sw.length) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Licht' }), h('p', { class: 'sub', text: 'Antippen zum Schalten' })),
+    h('ul', { class: 'list' }, sw.map((s) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: haName(s) })),
+      s.state === 'unavailable' ? h('span', { class: 'chip', text: 'nicht erreichbar' })
+        : h('button', { class: 'chip' + (s.state === 'on' ? ' on' : ''), type: 'button', 'aria-pressed': String(s.state === 'on'), 'aria-label': haName(s) + (s.state === 'on' ? ' ausschalten' : ' einschalten'), text: s.state === 'on' ? 'an' : 'aus', onclick: doAct('toggle', s.id) }))))));
+  // Szenen
+  const run = S.filter((s) => HA_RUN.includes(dom(s)));
+  if (run.length && data.canRun) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Szenen' })),
+    h('div', { class: 'btns' }, run.map((s) => h('button', { class: 'btn quiet small', type: 'button', text: haName(s), onclick: doAct('run', s.id) })))));
+  // Fenster einzeln
+  if (openings.length) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Fenster und Türen' })),
+    h('ul', { class: 'list' }, openings.map((s) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: haName(s) })),
+      h('span', { class: 'chip' + (s.state === 'on' ? ' warn' : ''), text: s.state === 'on' ? 'offen' : s.state === 'off' ? 'zu' : HA_STATE[s.state] || s.state }))))));
 }
 async function haCard() {
   const hasTok = (await sb.rpc('has_server_secret', { k: 'ha_token' })).data;

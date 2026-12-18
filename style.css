@@ -236,3 +236,7 @@ input[type="email"] { font: inherit; font-size: 16px; color: var(--ink); backgro
 .scorebox.on { border-color: var(--accent); background: var(--accent-soft); }
 .scorebox .big { font-family: var(--font-head); font-size: 1.8rem; font-weight: 700; line-height: 1.1; }
 .list li > svg { flex: none; color: var(--muted); }
+.scorebox.stat { cursor: default; }
+.scorebox.stat .big { font-size: 1.4rem; }
+.scorebox.warn { border-color: var(--warn); background: var(--warn-soft); }
+.t-haus { --tc: var(--c-wetter); --tcs: var(--cs-wetter); }
