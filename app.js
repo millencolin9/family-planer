@@ -36,6 +36,7 @@ const ICONS = {
   cake: '<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2zM4 15.5c2 1.3 3.5 1.3 5.3 0 1.8 1.3 3.6 1.3 5.4 0 1.8 1.3 3.3 1.3 5.3 0M12 11V7.5M12 3.5c-1 1.2-1 2.4 0 3 1-.6 1-1.8 0-3z"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   doc: '<path d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
+  bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
   home: '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/>',
 };
@@ -180,8 +181,23 @@ const admin = () => me && me.role === 'admin';
 async function setPref(k, v) { prefs[k] = v; await save(sb.from('prefs').upsert({ user_id: session.user.id, k, v })); }
 const memberName = (id) => members.find((m) => m.id === id)?.name || '';
 
+const GREET = ['Hallo {n}!', 'Servus {n}!', 'Grüß dich, {n}!', 'Hi {n}!', 'Schön, dass du da bist, {n}!', 'Griaß di, {n}!', 'Hey {n}, alles klar?', 'Willkommen daheim, {n}!',
+  'Hallöchen {n}!', 'Seas {n}!', 'Na, {n}, wie geht’s?', 'Schön, dich zu sehen, {n}!', 'Ahoi {n}!', 'Hallo {n}, was steht an?', 'Grüß Gott, {n}!', 'Hey {n}!'];
+function greeting() {
+  const n = (me?.member_id && memberName(me.member_id)) || session.user.user_metadata?.full_name?.split(' ')[0] || '';
+  if (!n) return 'Familienplaner';
+  const d = new Date(), hr = d.getHours(), wd = d.getDay();
+  const doy = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
+  if (bdToday.includes(n)) return `Alles Gute zum Geburtstag, ${n}!`;
+  if (hr >= 5 && hr < 10 && doy % 3 === 0) return `Guten Morgen, ${n}!`;
+  if (hr >= 18 && doy % 3 === 1) return `Guten Abend, ${n}!`;
+  if (wd === 1 && hr < 12) return `Guten Start in die Woche, ${n}!`;
+  if (wd === 5 && hr >= 12) return `Fast Wochenende, ${n}!`;
+  return GREET[(doy + (me?.member_id || 0) * 5) % GREET.length].replace('{n}', n);
+}
+let bdToday = [];
 async function viewStart() {
-  chrome('Familienplaner', false);
+  chrome(greeting(), false);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const [openTodos, meal, bdays] = await Promise.all([
     q(sb.from('todos').select('id', { count: 'exact', head: false }).eq('done', false)),
@@ -189,6 +205,8 @@ async function viewStart() {
     loadBirthdays().catch(() => []),
   ]);
   const soon = upcoming(bdays, 14);
+  bdToday = soon.filter((x) => x.o.inDays === 0 && x.b.kind === 'Geburtstag').map((x) => x.b.name.split(' ')[0]);
+  $('#title').textContent = greeting();
   let todayBox;
   try {
     week = mondayOf(today); await loadEvents();
@@ -839,26 +857,40 @@ async function viewHaus() {
   if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
   wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
     h('div', { class: 'score' }, stats.map(([l, v, sub, warn]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null)))));
-  // Räume
-  const rooms = S.filter((s) => dom(s) === 'climate');
-  if (rooms.length) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Räume' }), h('p', { class: 'sub', text: 'Temperatur jetzt und eingestellt' })),
-    h('ul', { class: 'list' }, rooms.map((s) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: haName(s) })),
-      h('span', { class: 'num', text: s.cur != null ? (Math.round(s.cur * 10) / 10).toLocaleString('de-AT') + '°' : HA_STATE[s.state] || s.state }),
-      s.target != null ? h('span', { class: 'chip', text: 'Ziel ' + Number(s.target).toLocaleString('de-AT') + '°' } ) : null)))));
-  // Licht und Schalter
-  const sw = S.filter((s) => HA_TOGGLE.includes(dom(s)));
-  if (sw.length) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Licht' }), h('p', { class: 'sub', text: 'Antippen zum Schalten' })),
-    h('ul', { class: 'list' }, sw.map((s) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: haName(s) })),
-      s.state === 'unavailable' ? h('span', { class: 'chip', text: 'nicht erreichbar' })
-        : h('button', { class: 'chip' + (s.state === 'on' ? ' on' : ''), type: 'button', 'aria-pressed': String(s.state === 'on'), 'aria-label': haName(s) + (s.state === 'on' ? ' ausschalten' : ' einschalten'), text: s.state === 'on' ? 'an' : 'aus', onclick: doAct('toggle', s.id) }))))));
+  // Räume nach Stockwerk, in der Reihenfolge aus Home Assistant
+  const A = data.areas || {};
+  const roomItems = S.filter((s) => ['climate', ...HA_TOGGLE, 'binary_sensor', 'cover'].includes(dom(s)) && (dom(s) !== 'binary_sensor' || isOpening(s)));
+  const floors = {};
+  for (const s of roomItems) {
+    const [room, floor, fi, ri] = A[s.id] || ['', '', 99, 99];
+    const fk = floor || 'Weitere';
+    const F = floors[fk] ||= { name: fk, order: fi ?? 99, rooms: {} };
+    const rk = room || haName(s);
+    (F.rooms[rk] ||= { name: rk, order: ri ?? 99, items: [] }).items.push(s);
+  }
+  const short = (s, room) => { const n = haName(s); return n.toLowerCase().startsWith(room.toLowerCase() + ' ') ? n.slice(room.length + 1) : n; };
+  for (const F of Object.values(floors).sort((x, y) => x.order - y.order)) {
+    const rooms = Object.values(F.rooms).sort((x, y) => x.order - y.order || x.name.localeCompare(y.name));
+    wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: F.name })),
+      h('ul', { class: 'list rooms' }, rooms.map((R) => {
+        const clim = R.items.find((s) => dom(s) === 'climate');
+        const chips = R.items.filter((s) => s !== clim).map((s) => {
+          const label = short(s, R.name);
+          if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable') return h('button', { class: 'chip' + (s.state === 'on' ? ' on' : ''), type: 'button', 'aria-pressed': String(s.state === 'on'), 'aria-label': label + (s.state === 'on' ? ' ausschalten' : ' einschalten'), onclick: doAct('toggle', s.id) }, icon('bulb'), label);
+          const openNow = s.state === 'on' || s.state === 'open';
+          return h('span', { class: 'chip' + (openNow ? ' warn' : '') , text: `${label} ${openNow ? 'offen' : s.state === 'off' || s.state === 'closed' ? 'zu' : HA_STATE[s.state] || s.state}` });
+        });
+        return h('li', { class: 'room' },
+          h('div', { class: 'room-head' }, h('strong', { text: R.name }),
+            clim ? h('span', { class: 'num', text: clim.cur != null ? (Math.round(clim.cur * 10) / 10).toLocaleString('de-AT') + '°' : HA_STATE[clim.state] || clim.state }) : null,
+            clim?.target != null ? h('span', { class: 'chip', text: 'Ziel ' + Number(clim.target).toLocaleString('de-AT') + '°' }) : null),
+          chips.length ? h('div', { class: 'chips' }, chips) : null);
+      }))));
+  }
   // Szenen
   const run = S.filter((s) => HA_RUN.includes(dom(s)));
   if (run.length && data.canRun) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Szenen' })),
     h('div', { class: 'btns' }, run.map((s) => h('button', { class: 'btn quiet small', type: 'button', text: haName(s), onclick: doAct('run', s.id) })))));
-  // Fenster einzeln
-  if (openings.length) wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Fenster und Türen' })),
-    h('ul', { class: 'list' }, openings.map((s) => h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: haName(s) })),
-      h('span', { class: 'chip' + (s.state === 'on' ? ' warn' : ''), text: s.state === 'on' ? 'offen' : s.state === 'off' ? 'zu' : HA_STATE[s.state] || s.state }))))));
 }
 async function haCard() {
   const hasTok = (await sb.rpc('has_server_secret', { k: 'ha_token' })).data;

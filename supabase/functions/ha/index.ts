@@ -59,7 +59,16 @@ Deno.serve(async (req) => {
       await ha(`/api/services/${domain}/${service}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) });
     }
     const states = await Promise.all(chosen.map((id) => ha('/api/states/' + encodeURIComponent(id)).then(slim).catch(() => ({ id, name: id, state: 'unavailable', unit: '', cls: '' }))));
-    return json({ states, canRun: me.role !== 'kind' });
+    // Raum und Stockwerk aus Home Assistant, in der Reihenfolge der Stockwerke und Räume dort
+    const tpl = '{% set ids = ' + JSON.stringify(chosen.filter((x) => /^[a-z_]+\.[a-z0-9_]+$/.test(x))) + ' %}{% set fl = floors() %}{% set out = namespace(d={}, f=none) %}{% for i in ids %}{% set a = area_id(i) %}{% set out.f = none %}'
+      + '{% for x in fl %}{% if a and a in floor_areas(x) and out.f is none %}{% set out.f = x %}{% endif %}{% endfor %}{% set f = out.f %}'
+      + "{% set out.d = dict(out.d, **{i: [area_name(a) if a else '', floor_name(f) if f else '', fl.index(f) if f else 99, floor_areas(f).index(a) if f else 99]}) %}{% endfor %}{{ out.d | tojson }}";
+    let areas = {};
+    try {
+      const r = await fetch(base + '/api/template', { method: 'POST', headers: { Authorization: 'Bearer ' + tok.v, 'Content-Type': 'application/json' }, body: JSON.stringify({ template: tpl }), signal: AbortSignal.timeout(8000) });
+      if (r.ok) areas = JSON.parse(await r.text());
+    } catch { areas = {}; }
+    return json({ states, areas, canRun: me.role !== 'kind' });
   } catch (e) {
     return json({ error: (e as Error).message || 'ha_error' }, 502);
   }
