@@ -252,7 +252,8 @@ function allTiles(openCount, soonCount) {
 function orderedTiles(openCount, soonCount) {
   const t = allTiles(openCount, soonCount), order = prefs.tiles?.order || [], hidden = prefs.tiles?.hidden || [];
   const pos = (k) => { const i = order.indexOf(k); return i < 0 ? 1000 + t.findIndex((x) => x.key === k) : i; };
-  return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
+  const names = prefs.tiles?.names || {};
+  return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, orig: x.label, label: names[x.key] || x.label, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
 }
 
 /* ---------- Wetter ---------- */
@@ -371,14 +372,29 @@ function themeCard() {
     h('p', { class: 'note', text: 'Automatisch folgt der Einstellung deines Geräts.' }));
 }
 function tilesCard() {
-  const list = orderedTiles(0), hidden = new Set(prefs.tiles?.hidden || []);
-  const persist = (order) => setPref('tiles', { order, hidden: [...hidden] }).then(render);
-  const ul = h('ul', { class: 'list' }, list.map((t, i) => h('li', {},
-    icon(t.ic), h('div', { class: 'grow-txt' }, h('strong', { text: t.label }), t.hidden ? h('span', { class: 'meta', text: 'ausgeblendet' }) : null),
-    h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' nach oben', disabled: i === 0, onclick: () => { const o = list.map((x) => x.key); [o[i - 1], o[i]] = [o[i], o[i - 1]]; persist(o); } }, icon('up')),
-    h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' nach unten', disabled: i === list.length - 1, onclick: () => { const o = list.map((x) => x.key); [o[i + 1], o[i]] = [o[i], o[i + 1]]; persist(o); } }, icon('down')),
-    t.key === 'verwaltung' ? h('span', { class: 'iconbtn' }) : h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + (t.hidden ? ' einblenden' : ' ausblenden'), onclick: () => { hidden.has(t.key) ? hidden.delete(t.key) : hidden.add(t.key); persist(list.map((x) => x.key)); } }, icon(t.hidden ? 'eyeoff' : 'eye')))));
-  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Ansicht ändern' }), h('p', { class: 'sub', text: 'Kacheln anordnen und ausblenden, nur für dich' })), ul);
+  const list = orderedTiles(0), hidden = new Set(prefs.tiles?.hidden || []), names = { ...(prefs.tiles?.names || {}) };
+  const persist = (order) => setPref('tiles', { order, hidden: [...hidden], names }).then(render);
+  const rename = (t, li) => {
+    const inp = h('input', { type: 'text', maxlength: 30, value: t.label, 'aria-label': 'Neuer Name für ' + t.label });
+    const done = (ok) => {
+      const v = inp.value.trim();
+      if (ok && v && v !== t.orig) names[t.key] = v; else if (ok) delete names[t.key];
+      if (ok) persist(list.map((x) => x.key)); else render();
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done(true); } if (e.key === 'Escape') done(false); });
+    inp.addEventListener('blur', () => done(true), { once: true });
+    li.querySelector('.grow-txt').replaceChildren(inp); inp.focus(); inp.select();
+  };
+  const ul = h('ul', { class: 'list' }, list.map((t, i) => {
+    const li = h('li', {},
+      icon(t.ic), h('div', { class: 'grow-txt' }, h('strong', { text: t.label }), t.hidden ? h('span', { class: 'meta', text: 'ausgeblendet' }) : names[t.key] ? h('span', { class: 'meta', text: 'statt ' + t.orig }) : null),
+      h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' umbenennen', onclick: () => rename(t, li) }, icon('edit')),
+      h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' nach oben', disabled: i === 0, onclick: () => { const o = list.map((x) => x.key); [o[i - 1], o[i]] = [o[i], o[i - 1]]; persist(o); } }, icon('up')),
+      h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + ' nach unten', disabled: i === list.length - 1, onclick: () => { const o = list.map((x) => x.key); [o[i + 1], o[i]] = [o[i], o[i + 1]]; persist(o); } }, icon('down')),
+      t.key === 'verwaltung' ? h('span', { class: 'iconbtn' }) : h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + (t.hidden ? ' einblenden' : ' ausblenden'), onclick: () => { hidden.has(t.key) ? hidden.delete(t.key) : hidden.add(t.key); persist(list.map((x) => x.key)); } }, icon(t.hidden ? 'eyeoff' : 'eye')));
+    return li;
+  }));
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Ansicht ändern' }), h('p', { class: 'sub', text: 'Kacheln umbenennen, anordnen und ausblenden, nur für dich' })), ul);
 }
 const ROLES = { admin: 'Admin', eltern: 'Eltern', kind: 'Kind' };
 async function familyCard() {
@@ -817,7 +833,7 @@ function haSummary(states) {
   const rooms = states.filter((s) => s.id.startsWith('climate.') && s.cur != null);
   const inside = rooms.length ? rooms.reduce((n, s) => n + Number(s.cur), 0) / rooms.length : null;
   const open = states.filter((s) => isOpening(s) && s.state === 'on');
-  const lights = states.filter((s) => s.id.startsWith('light.') && s.state === 'on');
+  const lights = states.filter((s) => s.state === 'on' && (s.id.startsWith('light.') || (s.id.startsWith('switch.') && /licht|leucht|christbaum/i.test(haName(s)))));
   return { inside, open, lights };
 }
 function haTile() {

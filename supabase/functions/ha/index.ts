@@ -57,8 +57,10 @@ Deno.serve(async (req) => {
       if (body.action === 'run' && (!RUN.includes(domain) || me.role === 'kind')) return json({ error: 'forbidden' }, 403);
       const service = body.action === 'toggle' ? 'toggle' : domain === 'scene' || domain === 'script' ? 'turn_on' : 'press';
       await ha(`/api/services/${domain}/${service}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) });
+      await new Promise((r) => setTimeout(r, 600));
     }
-    const states = await Promise.all(chosen.map((id) => ha('/api/states/' + encodeURIComponent(id)).then(slim).catch(() => ({ id, name: id, state: 'unavailable', unit: '', cls: '' }))));
+    const all = new Map((await ha('/api/states')).map((x: any) => [x.entity_id, x]));
+    const states = chosen.map((id) => all.has(id) ? slim(all.get(id)) : { id, name: id, state: 'unavailable', unit: '', cls: '' });
     // Raum und Stockwerk aus Home Assistant, in der Reihenfolge der Stockwerke und Räume dort
     const tpl = '{% set ids = ' + JSON.stringify(chosen.filter((x) => /^[a-z_]+\.[a-z0-9_]+$/.test(x))) + ' %}{% set fl = floors() %}{% set out = namespace(d={}, f=none) %}{% for i in ids %}{% set a = area_id(i) %}{% set out.f = none %}'
       + '{% for x in fl %}{% if a and a in floor_areas(x) and out.f is none %}{% set out.f = x %}{% endif %}{% endfor %}{% set f = out.f %}'
