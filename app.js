@@ -36,6 +36,7 @@ const ICONS = {
   cake: '<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2zM4 15.5c2 1.3 3.5 1.3 5.3 0 1.8 1.3 3.6 1.3 5.4 0 1.8 1.3 3.3 1.3 5.3 0M12 11V7.5M12 3.5c-1 1.2-1 2.4 0 3 1-.6 1-1.8 0-3z"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   doc: '<path d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
+  flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 2 1.2 3 2.2 3.3C11 9 11.5 6 12 3z"/>',
   bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
   home: '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
   user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-4 3.4-6 7-6s6.2 2 7 6"/>',
@@ -857,6 +858,23 @@ async function viewHaus() {
   }
   const S = data.states;
   if (!S.length) { wrap.append(h('section', { class: 'card' }, h('p', { class: 'empty', text: 'Noch keine Geräte freigegeben.' }))); return; }
+  // Schalten ohne Neuladen: Knopf sofort umstellen, danach mit dem echten Zustand abgleichen
+  const setChip = (b, on, label) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', label + (on ? ' ausschalten' : ' einschalten')); };
+  const toggleChip = (s, label) => {
+    const b = h('button', { class: 'chip', type: 'button' }, icon(/heiz/i.test(label) ? 'flame' : 'bulb'), label);
+    setChip(b, s.state === 'on', label);
+    b.onclick = async () => {
+      if (b.dataset.busy) return; b.dataset.busy = '1';
+      const was = b.classList.contains('on'); setChip(b, !was, label);
+      try {
+        const d = await haFn('toggle', { entity_id: s.id });
+        haCache = d; haAt = Date.now();
+        const now = d.states.find((x) => x.id === s.id); if (now) now.state = !was ? 'on' : 'off'; s.state = !was ? 'on' : 'off';
+      } catch (err) { setChip(b, was, label); toast(err.message); }
+      delete b.dataset.busy;
+    };
+    return b;
+  };
   const doAct = (action, id) => async (e) => {
     e.currentTarget.disabled = true;
     try { await haFn(action, { entity_id: id }); } catch (err) { toast(err.message); }
@@ -892,7 +910,7 @@ async function viewHaus() {
         const clim = R.items.find((s) => dom(s) === 'climate');
         const chips = R.items.filter((s) => s !== clim).map((s) => {
           const label = short(s, R.name);
-          if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable') return h('button', { class: 'chip' + (s.state === 'on' ? ' on' : ''), type: 'button', 'aria-pressed': String(s.state === 'on'), 'aria-label': label + (s.state === 'on' ? ' ausschalten' : ' einschalten'), onclick: doAct('toggle', s.id) }, icon('bulb'), label);
+          if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable') return toggleChip(s, label);
           const openNow = s.state === 'on' || s.state === 'open';
           return h('span', { class: 'chip' + (openNow ? ' warn' : '') , text: `${label} ${openNow ? 'offen' : s.state === 'off' || s.state === 'closed' ? 'zu' : HA_STATE[s.state] || s.state}` });
         });
