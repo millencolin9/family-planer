@@ -854,7 +854,9 @@ async function viewHaus() {
   const wrap = h('div', { class: 'stack' });
   main.replaceChildren(wrap);
   let data;
-  try { data = await haStates(true); } catch (err) {
+  // Einstellungen frisch holen, damit Änderungen ohne Neuladen der App greifen
+  const fresh = sb.from('settings').select('k,v').like('k', 'ha_%').then(({ data: r }) => { for (const x of r || []) settings[x.k] = x.v; }, () => {});
+  try { [data] = await Promise.all([haStates(true), fresh]); } catch (err) {
     wrap.append(h('section', { class: 'card' }, h('p', { class: 'empty', text: err.message }), admin() ? h('p', { class: 'note' }, 'Einrichten in der ', h('a', { href: '#verwaltung', text: 'Familienverwaltung' }), '.') : null)); return;
   }
   const S = data.states;
