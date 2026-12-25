@@ -916,7 +916,8 @@ async function viewHaus() {
         const clim = R.items.find((s) => dom(s) === 'climate') || R.items.filter((s) => roomSensors.includes(s.id)).map((s) => ({ ...s, cur: Number.isFinite(+s.state) ? +s.state : null, target: null, isSensor: true, orig: s }))[0];
         const chips = R.items.filter((s) => s !== clim && s !== clim?.orig && !roomSensors.includes(s.id)).map((s) => {
           const label = short(s, R.name);
-          if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable') return toggleChip(s, label);
+          if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable' && !(data.locked || []).includes(s.id)) return toggleChip(s, label);
+          if (HA_TOGGLE.includes(dom(s))) return h('span', { class: 'chip' + (s.state === 'on' ? ' on' : ''), title: 'Nur für Eltern', text: `${label} ${s.state === 'on' ? 'an' : s.state === 'off' ? 'aus' : HA_STATE[s.state] || s.state}` });
           if (dom(s) === 'media_player') return h('span', { class: 'chip' + (['on', 'playing', 'idle', 'paused'].includes(s.state) && s.state !== 'off' ? ' on' : ''), text: `${label} ${s.state === 'off' || s.state === 'standby' ? 'aus' : HA_STATE[s.state] || s.state}` });
           const openNow = s.state === 'on' || s.state === 'open';
           return h('span', { class: 'chip' + (openNow ? ' warn' : '') , text: `${label} ${openNow ? 'offen' : s.state === 'off' || s.state === 'closed' ? 'zu' : HA_STATE[s.state] || s.state}` });

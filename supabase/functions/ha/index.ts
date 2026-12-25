@@ -30,12 +30,13 @@ Deno.serve(async (req) => {
 
   const body = await req.json().catch(() => ({}));
   const [{ data: st }, { data: tok }] = await Promise.all([
-    admin.from('settings').select('k,v').in('k', ['ha_url', 'ha_entities']),
+    admin.from('settings').select('k,v').in('k', ['ha_url', 'ha_entities', 'ha_adult_only']),
     admin.from('server_secrets').select('v').eq('k', 'ha_token').maybeSingle()]);
   const S = Object.fromEntries((st || []).map((r) => [r.k, r.v]));
   const base = (S.ha_url || '').replace(/\/+$/, '');
   if (!base || !tok?.v) return json({ error: 'not_configured' }, 409);
   let chosen: string[] = []; try { chosen = JSON.parse(S.ha_entities || '[]'); } catch { chosen = []; }
+  let adultOnly: string[] = []; try { adultOnly = JSON.parse(S.ha_adult_only || '[]'); } catch { adultOnly = []; }
 
   const ha = async (path: string, init: RequestInit = {}) => {
     const r = await fetch(base + path, { ...init, headers: { Authorization: 'Bearer ' + tok.v, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(8000) });
@@ -54,6 +55,7 @@ Deno.serve(async (req) => {
       const id = String(body.entity_id || ''), domain = id.split('.')[0];
       if (!chosen.includes(id)) return json({ error: 'not_shared' }, 403);
       if (body.action === 'toggle' && !TOGGLE.includes(domain)) return json({ error: 'read_only' }, 403);
+      if (me.role === 'kind' && adultOnly.includes(id)) return json({ error: 'adults_only' }, 403);
       if (body.action === 'run' && (!RUN.includes(domain) || me.role === 'kind')) return json({ error: 'forbidden' }, 403);
       const service = body.action === 'toggle' ? 'toggle' : domain === 'scene' || domain === 'script' ? 'turn_on' : 'press';
       await ha(`/api/services/${domain}/${service}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) });
@@ -70,7 +72,7 @@ Deno.serve(async (req) => {
       const r = await fetch(base + '/api/template', { method: 'POST', headers: { Authorization: 'Bearer ' + tok.v, 'Content-Type': 'application/json' }, body: JSON.stringify({ template: tpl }), signal: AbortSignal.timeout(8000) });
       if (r.ok) areas = JSON.parse(await r.text());
     } catch { areas = {}; }
-    return json({ states, areas, canRun: me.role !== 'kind' });
+    return json({ states, areas, canRun: me.role !== 'kind', locked: me.role === 'kind' ? adultOnly : [] });
   } catch (e) {
     return json({ error: (e as Error).message || 'ha_error' }, 502);
   }
