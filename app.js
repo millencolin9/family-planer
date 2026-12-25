@@ -36,6 +36,7 @@ const ICONS = {
   cake: '<path d="M4 20h16v-7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2zM4 15.5c2 1.3 3.5 1.3 5.3 0 1.8 1.3 3.6 1.3 5.4 0 1.8 1.3 3.3 1.3 5.3 0M12 11V7.5M12 3.5c-1 1.2-1 2.4 0 3 1-.6 1-1.8 0-3z"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.5 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   doc: '<path d="M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
+  power: '<path d="M12 3v8M7 6.3a7 7 0 1 0 10 0"/>',
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 2 1.2 3 2.2 3.3C11 9 11.5 6 12 3z"/>',
   bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
   home: '<path d="M4 11l8-6.5 8 6.5M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
@@ -861,7 +862,7 @@ async function viewHaus() {
   // Schalten ohne Neuladen: Knopf sofort umstellen, danach mit dem echten Zustand abgleichen
   const setChip = (b, on, label) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', label + (on ? ' ausschalten' : ' einschalten')); };
   const toggleChip = (s, label) => {
-    const b = h('button', { class: 'chip', type: 'button' }, icon(/heiz/i.test(label) ? 'flame' : 'bulb'), label);
+    const b = h('button', { class: 'chip', type: 'button' }, icon(/heiz/i.test(label) ? 'flame' : /licht|leucht|lampe|christbaum|ambilight|beleucht/i.test(label + ' ' + s.id) ? 'bulb' : 'power'), label);
     setChip(b, s.state === 'on', label);
     b.onclick = async () => {
       if (b.dataset.busy) return; b.dataset.busy = '1';
@@ -885,15 +886,20 @@ async function viewHaus() {
   // Überblick: Werte, Schlösser, Fenster
   const stats = [];
   if (inside != null) stats.push(['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume']);
-  for (const s of S.filter((x) => dom(x) === 'sensor')) stats.push([haName(s), haPower(s), '']);
+  const roomSensors = (() => { try { return JSON.parse(settings.ha_room_sensors || '[]'); } catch { return []; } })();
+  for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id))) stats.push([haName(s), haPower(s), '']);
   for (const s of S.filter((x) => dom(x) === 'lock')) stats.push([haName(s), HA_STATE[s.state] || s.state, '', s.state === 'unlocked']);
   const openings = S.filter(isOpening);
   if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
   wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
     h('div', { class: 'score' }, stats.map(([l, v, sub, warn]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null)))));
   // Räume nach Stockwerk, in der Reihenfolge aus Home Assistant
-  const A = data.areas || {};
-  const roomItems = S.filter((s) => ['climate', ...HA_TOGGLE, 'binary_sensor', 'cover'].includes(dom(s)) && (dom(s) !== 'binary_sensor' || isOpening(s)));
+  const A = { ...(data.areas || {}) };
+  // Gleich benannte Räume zusammenführen (z. B. "Home Theater" ohne Stockwerk und "Home Theatre" im Keller)
+  const norm = (n) => n.toLowerCase().replace(/theatre/g, 'theater').replace(/[^a-z0-9äöüß]/g, '');
+  const floored = {}; for (const v of Object.values(A)) if (v[1]) floored[norm(v[0])] = v;
+  for (const [k, v] of Object.entries(A)) if (!v[1] && v[0] && floored[norm(v[0])]) A[k] = floored[norm(v[0])];
+  const roomItems = S.filter((s) => (['climate', ...HA_TOGGLE, 'binary_sensor', 'cover', 'media_player'].includes(dom(s)) || roomSensors.includes(s.id)) && (dom(s) !== 'binary_sensor' || isOpening(s)));
   const floors = {};
   for (const s of roomItems) {
     const [room, floor, fi, ri] = A[s.id] || ['', '', 99, 99];
@@ -907,10 +913,11 @@ async function viewHaus() {
     const rooms = Object.values(F.rooms).sort((x, y) => x.order - y.order || x.name.localeCompare(y.name));
     wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: F.name })),
       h('ul', { class: 'list rooms' }, rooms.map((R) => {
-        const clim = R.items.find((s) => dom(s) === 'climate');
-        const chips = R.items.filter((s) => s !== clim).map((s) => {
+        const clim = R.items.find((s) => dom(s) === 'climate') || R.items.filter((s) => roomSensors.includes(s.id)).map((s) => ({ ...s, cur: Number.isFinite(+s.state) ? +s.state : null, target: null, isSensor: true, orig: s }))[0];
+        const chips = R.items.filter((s) => s !== clim && s !== clim?.orig && !roomSensors.includes(s.id)).map((s) => {
           const label = short(s, R.name);
           if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable') return toggleChip(s, label);
+          if (dom(s) === 'media_player') return h('span', { class: 'chip' + (['on', 'playing', 'idle', 'paused'].includes(s.state) && s.state !== 'off' ? ' on' : ''), text: `${label} ${s.state === 'off' || s.state === 'standby' ? 'aus' : HA_STATE[s.state] || s.state}` });
           const openNow = s.state === 'on' || s.state === 'open';
           return h('span', { class: 'chip' + (openNow ? ' warn' : '') , text: `${label} ${openNow ? 'offen' : s.state === 'off' || s.state === 'closed' ? 'zu' : HA_STATE[s.state] || s.state}` });
         });
