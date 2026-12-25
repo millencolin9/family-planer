@@ -51,6 +51,13 @@ Deno.serve(async (req) => {
       const all = await ha('/api/states');
       return json({ entities: all.map(slim).sort((a: any, b: any) => a.id.localeCompare(b.id)) });
     }
+    if (body.action === 'lock') {
+      const id = String(body.entity_id || '');
+      if (!chosen.includes(id) || !id.startsWith('lock.')) return json({ error: 'not_shared' }, 403);
+      if (me.role === 'kind') return json({ error: 'adults_only' }, 403);
+      await ha(`/api/services/lock/${body.mode === 'unlock' ? 'unlock' : 'lock'}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) });
+      return json({ ok: true });
+    }
     if (body.action === 'toggle' || body.action === 'run') {
       const id = String(body.entity_id || ''), domain = id.split('.')[0];
       if (!chosen.includes(id)) return json({ error: 'not_shared' }, 403);

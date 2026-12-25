@@ -810,7 +810,7 @@ async function haFn(action, extra) {
 }
 const HA_TOGGLE = ['light', 'switch', 'fan', 'input_boolean'], HA_RUN = ['scene', 'script', 'button', 'input_button'];
 const HA_GROUP = { light: 'Licht', switch: 'Schalter', fan: 'Schalter', input_boolean: 'Schalter', scene: 'Szenen', script: 'Szenen', button: 'Szenen', input_button: 'Szenen', climate: 'Heizung und Klima', sensor: 'Werte', binary_sensor: 'Werte', lock: 'Schlösser', cover: 'Rollos', media_player: 'Medien' };
-const HA_STATE = { on: 'an', off: 'aus', locked: 'versperrt', unlocked: 'aufgesperrt', open: 'offen', closed: 'zu', unavailable: 'nicht erreichbar', unknown: '–', heat: 'heizt', cool: 'kühlt', auto: 'Automatik', idle: 'bereit', playing: 'spielt', paused: 'Pause', home: 'zu Hause', not_home: 'weg' };
+const HA_STATE = { on: 'an', off: 'aus', locked: 'versperrt', unlocked: 'aufgesperrt', open: 'offen', closed: 'zu', unavailable: 'nicht erreichbar', unknown: '–', heat: 'heizt', cool: 'kühlt', auto: 'Automatik', dry: 'entfeuchtet', fan_only: 'lüftet', heat_cool: 'Automatik', idle: 'bereit', playing: 'spielt', paused: 'Pause', home: 'zu Hause', not_home: 'weg' };
 function haVal(s) {
   const n = Number(s.state);
   if (s.state !== '' && !Number.isNaN(n)) return (Math.round(n * 10) / 10).toLocaleString('de-AT') + (s.unit ? ' ' + s.unit : '');
@@ -888,11 +888,21 @@ async function viewHaus() {
   if (inside != null) stats.push(['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume']);
   const roomSensors = (() => { try { return JSON.parse(settings.ha_room_sensors || '[]'); } catch { return []; } })();
   for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id))) stats.push([haName(s), haPower(s), '']);
-  for (const s of S.filter((x) => dom(x) === 'lock')) stats.push([haName(s), HA_STATE[s.state] || s.state, '', s.state === 'unlocked']);
+  const lockBtn = (s) => {
+    if (!data.canRun || !['locked', 'unlocked'].includes(s.state)) return null;
+    const unlock = s.state === 'locked';
+    return h('button', { class: 'btn quiet small', type: 'button', text: unlock ? 'Aufsperren' : 'Zusperren', onclick: async (e) => {
+      if (!confirm(`${haName(s)} wirklich ${unlock ? 'aufsperren' : 'zusperren'}?`)) return;
+      e.currentTarget.disabled = true;
+      try { await haFn('lock', { entity_id: s.id, mode: unlock ? 'unlock' : 'lock' }); toast(unlock ? 'Wird aufgesperrt.' : 'Wird zugesperrt.'); } catch (err) { toast(err.message); }
+      haCache = null; setTimeout(render, 2500);
+    } });
+  };
+  for (const s of S.filter((x) => dom(x) === 'lock')) stats.push([haName(s), HA_STATE[s.state] || s.state, '', s.state === 'unlocked', lockBtn(s)]);
   const openings = S.filter(isOpening);
   if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
   wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
-    h('div', { class: 'score' }, stats.map(([l, v, sub, warn]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null)))));
+    h('div', { class: 'score' }, stats.map(([l, v, sub, warn, extra]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null, extra || null)))));
   // Räume nach Stockwerk, in der Reihenfolge aus Home Assistant
   const A = { ...(data.areas || {}) };
   // Gleich benannte Räume zusammenführen (z. B. "Home Theater" ohne Stockwerk und "Home Theatre" im Keller)
@@ -913,9 +923,11 @@ async function viewHaus() {
     const rooms = Object.values(F.rooms).sort((x, y) => x.order - y.order || x.name.localeCompare(y.name));
     wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: F.name })),
       h('ul', { class: 'list rooms' }, rooms.map((R) => {
-        const clim = R.items.find((s) => dom(s) === 'climate') || R.items.filter((s) => roomSensors.includes(s.id)).map((s) => ({ ...s, cur: Number.isFinite(+s.state) ? +s.state : null, target: null, isSensor: true, orig: s }))[0];
-        const chips = R.items.filter((s) => s !== clim && s !== clim?.orig && !roomSensors.includes(s.id)).map((s) => {
+        const clim = R.items.find((s) => dom(s) === 'climate' && !/klima/.test(s.id)) || R.items.find((s) => dom(s) === 'climate') || R.items.filter((s) => roomSensors.includes(s.id) && (s.cls === 'temperature' || s.unit === '°C')).map((s) => ({ ...s, cur: Number.isFinite(+s.state) ? +s.state : null, target: null, isSensor: true, orig: s }))[0];
+        const chips = R.items.filter((s) => s !== clim && s !== clim?.orig).map((s) => {
           const label = short(s, R.name);
+          if (dom(s) === 'climate') return h('span', { class: 'chip' + (['cool', 'heat', 'heat_cool', 'auto', 'dry', 'fan_only'].includes(s.state) ? ' on' : ''), text: `${label} ${HA_STATE[s.state] || s.state}${s.cur != null ? ' · ' + (Math.round(s.cur * 10) / 10).toLocaleString('de-AT') + '°' : ''}` });
+          if (dom(s) === 'sensor') { const n = Number(s.state); const warn = (s.cls === 'radon' || /radon/i.test(s.id)) && n > 300 || (/schimmel|mold/i.test(s.id) && n >= 5); return h('span', { class: 'chip' + (warn ? ' warn' : ''), text: `${label} ${haVal(s)}` }); }
           if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable' && !(data.locked || []).includes(s.id)) return toggleChip(s, label);
           if (HA_TOGGLE.includes(dom(s))) return h('span', { class: 'chip' + (s.state === 'on' ? ' on' : ''), title: 'Nur für Eltern', text: `${label} ${s.state === 'on' ? 'an' : s.state === 'off' ? 'aus' : HA_STATE[s.state] || s.state}` });
           if (dom(s) === 'media_player') return h('span', { class: 'chip' + (['on', 'playing', 'idle', 'paused'].includes(s.state) && s.state !== 'off' ? ' on' : ''), text: `${label} ${s.state === 'off' || s.state === 'standby' ? 'aus' : HA_STATE[s.state] || s.state}` });
