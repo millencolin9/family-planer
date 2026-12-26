@@ -823,7 +823,9 @@ async function haStates(force) {
 }
 const haLabels = () => { try { return JSON.parse(settings.ha_labels || '{}'); } catch { return {}; } };
 const haName = (s) => haLabels()[s.id] || s.name;
-const isOpening = (s) => s.id.startsWith('binary_sensor.') && (/window|door|opening|garage/.test(s.cls) || /fenster|tur|tuer|door|window/.test(s.id));
+const isBattery = (s) => (s.id.startsWith('sensor.') || s.id.startsWith('binary_sensor.')) && (s.cls === 'battery' || /batterie/.test(s.id)) && !/speicher|ladezustand|pv_anlage/.test(s.id);
+const isLowBat = (s) => isBattery(s) && (s.id.startsWith('binary_sensor.') ? s.state === 'on' : s.state !== '' && Number.isFinite(+s.state) && +s.state < 20);
+const isOpening = (s) => s.id.startsWith('binary_sensor.') && !isBattery(s) && (/window|door|opening|garage/.test(s.cls) || /fenster|tur|tuer|door|window/.test(s.id));
 function haPower(s) {
   const n = Number(s.state); if (Number.isNaN(n)) return haVal(s);
   if (s.unit === 'W' && Math.abs(n) >= 1000) return (Math.round(n / 100) / 10).toLocaleString('de-AT') + ' kW';
@@ -889,7 +891,7 @@ async function viewHaus() {
   const stats = [];
   if (inside != null) stats.push(['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume']);
   const roomSensors = (() => { try { return JSON.parse(settings.ha_room_sensors || '[]'); } catch { return []; } })();
-  for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id))) stats.push([haName(s), haPower(s), '']);
+  for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id) && !isBattery(x))) stats.push([haName(s), haPower(s), '']);
   const lockBtn = (s) => {
     if (!data.canRun || !['locked', 'unlocked'].includes(s.state)) return null;
     const unlock = s.state === 'locked';
@@ -901,6 +903,8 @@ async function viewHaus() {
     } });
   };
   for (const s of S.filter((x) => dom(x) === 'lock')) stats.push([haName(s), HA_STATE[s.state] || s.state, '', s.state === 'unlocked', lockBtn(s)]);
+  const lowBat = S.filter(isLowBat);
+  if (lowBat.length) stats.push(['Batterien', `${lowBat.length} schwach`, lowBat.map((s) => (data.areas?.[s.id]?.[0] || '') + ' ' + haName(s).replace(/\s*batterie(alarm)?/i, '')).join(', '), true]);
   const openings = S.filter(isOpening);
   if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
   wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
@@ -911,7 +915,7 @@ async function viewHaus() {
   const norm = (n) => n.toLowerCase().replace(/theatre/g, 'theater').replace(/[^a-z0-9äöüß]/g, '');
   const floored = {}; for (const v of Object.values(A)) if (v[1]) floored[norm(v[0])] = v;
   for (const [k, v] of Object.entries(A)) if (!v[1] && v[0] && floored[norm(v[0])]) A[k] = floored[norm(v[0])];
-  const roomItems = S.filter((s) => (['climate', ...HA_TOGGLE, 'binary_sensor', 'cover', 'media_player'].includes(dom(s)) || roomSensors.includes(s.id)) && (dom(s) !== 'binary_sensor' || isOpening(s)));
+  const roomItems = S.filter((s) => isBattery(s) || ((['climate', ...HA_TOGGLE, 'binary_sensor', 'cover', 'media_player'].includes(dom(s)) || roomSensors.includes(s.id)) && (dom(s) !== 'binary_sensor' || isOpening(s))));
   const floors = {};
   for (const s of roomItems) {
     const [room, floor, fi, ri] = A[s.id] || ['', '', 99, 99];
@@ -928,11 +932,22 @@ async function viewHaus() {
         const clim = R.items.find((s) => dom(s) === 'climate' && !/klima/.test(s.id)) || R.items.find((s) => dom(s) === 'climate') || R.items.filter((s) => roomSensors.includes(s.id) && (s.cls === 'temperature' || s.unit === '°C')).map((s) => ({ ...s, cur: Number.isFinite(+s.state) ? +s.state : null, target: null, isSensor: true, orig: s }))[0];
         const chips = R.items.filter((s) => s !== clim && s !== clim?.orig).map((s) => {
           const label = short(s, R.name);
+          if (isBattery(s)) return isLowBat(s) ? h('span', { class: 'chip warn', title: 'Batterie bald tauschen', text: `🔋 ${label.replace(/\s*batterie(alarm)?/i, '') || 'Batterie'} ${dom(s) === 'sensor' ? Math.round(+s.state) + ' %' : 'schwach'}` }) : null;
           if (dom(s) === 'climate') return h('span', { class: 'chip' + (['cool', 'heat', 'heat_cool', 'auto', 'dry', 'fan_only'].includes(s.state) ? ' on' : ''), text: `${label} ${HA_STATE[s.state] || s.state}${s.cur != null ? ' · ' + (Math.round(s.cur * 10) / 10).toLocaleString('de-AT') + '°' : ''}` });
           if (dom(s) === 'sensor') { const n = Number(s.state); const warn = (s.cls === 'radon' || /radon/i.test(s.id)) && n > 300 || (/schimmel|mold/i.test(s.id) && n >= 5); return h('span', { class: 'chip' + (warn ? ' warn' : ''), text: `${label} ${haVal(s)}` }); }
           if (HA_TOGGLE.includes(dom(s)) && s.state !== 'unavailable' && !(data.locked || []).includes(s.id)) return toggleChip(s, label);
           if (HA_TOGGLE.includes(dom(s))) return h('span', { class: 'chip' + (s.state === 'on' ? ' on' : ''), title: 'Nur für Eltern', text: `${label} ${s.state === 'on' ? 'an' : s.state === 'off' ? 'aus' : HA_STATE[s.state] || s.state}` });
-          if (dom(s) === 'media_player') return h('span', { class: 'chip' + (['on', 'playing', 'idle', 'paused'].includes(s.state) && s.state !== 'off' ? ' on' : ''), text: `${label} ${s.state === 'off' || s.state === 'standby' ? 'aus' : HA_STATE[s.state] || s.state}` });
+          if (dom(s) === 'media_player') {
+            const txt = () => `${label} ${s.state === 'off' || s.state === 'standby' ? 'aus' : HA_STATE[s.state] || s.state}${s.title && ['playing', 'paused'].includes(s.state) ? ': ' + s.title : ''}`;
+            const cls = () => 'chip' + (['playing', 'paused'].includes(s.state) ? ' on' : '');
+            if (!data.canRun || !['playing', 'paused'].includes(s.state)) return h('span', { class: cls(), text: txt() });
+            const b = h('button', { class: cls(), type: 'button', title: 'Pause / weiter', text: txt(), onclick: async () => {
+              b.disabled = true;
+              try { await haFn('media', { entity_id: s.id }); s.state = s.state === 'playing' ? 'paused' : 'playing'; b.className = cls(); b.textContent = txt(); haCache = null; } catch (err) { toast(err.message); }
+              b.disabled = false;
+            } });
+            return b;
+          }
           const openNow = s.state === 'on' || s.state === 'open';
           return h('span', { class: 'chip' + (openNow ? ' warn' : '') , text: `${label} ${openNow ? 'offen' : s.state === 'off' || s.state === 'closed' ? 'zu' : HA_STATE[s.state] || s.state}` });
         });
@@ -940,7 +955,7 @@ async function viewHaus() {
           h('div', { class: 'room-head' }, h('strong', { text: R.name }),
             clim ? h('span', { class: 'num', text: clim.cur != null ? (Math.round(clim.cur * 10) / 10).toLocaleString('de-AT') + '°' : HA_STATE[clim.state] || clim.state }) : null,
             clim?.target != null ? h('span', { class: 'chip', text: 'Ziel ' + Number(clim.target).toLocaleString('de-AT') + '°' }) : null),
-          chips.length ? h('div', { class: 'chips' }, chips) : null);
+          chips.filter(Boolean).length ? h('div', { class: 'chips' }, chips.filter(Boolean)) : null);
       }))));
   }
   // Szenen

@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     if (!r.ok) throw new Error('ha_' + r.status);
     return r.json();
   };
-  const slim = (s: any) => ({ id: s.entity_id, name: s.attributes?.friendly_name || s.entity_id, state: s.state, unit: s.attributes?.unit_of_measurement || '', cls: s.attributes?.device_class || '', cur: s.attributes?.current_temperature ?? null, target: s.attributes?.temperature ?? null });
+  const slim = (s: any) => ({ id: s.entity_id, name: s.attributes?.friendly_name || s.entity_id, state: s.state, unit: s.attributes?.unit_of_measurement || '', cls: s.attributes?.device_class || '', cur: s.attributes?.current_temperature ?? null, target: s.attributes?.temperature ?? null, title: [s.attributes?.media_artist, s.attributes?.media_title].filter(Boolean).join(' – ') || null });
 
   try {
     if (body.action === 'all') {
@@ -56,6 +56,13 @@ Deno.serve(async (req) => {
       if (!chosen.includes(id) || !id.startsWith('lock.')) return json({ error: 'not_shared' }, 403);
       if (me.role === 'kind') return json({ error: 'adults_only' }, 403);
       await ha(`/api/services/lock/${body.mode === 'unlock' ? 'unlock' : 'lock'}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) });
+      return json({ ok: true });
+    }
+    if (body.action === 'media') {
+      const id = String(body.entity_id || '');
+      if (!chosen.includes(id) || !id.startsWith('media_player.')) return json({ error: 'not_shared' }, 403);
+      if (me.role === 'kind') return json({ error: 'adults_only' }, 403);
+      await ha('/api/services/media_player/media_play_pause', { method: 'POST', body: JSON.stringify({ entity_id: id }) });
       return json({ ok: true });
     }
     if (body.action === 'toggle' || body.action === 'run') {
