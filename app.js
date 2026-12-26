@@ -887,13 +887,8 @@ async function viewHaus() {
   };
   const dom = (s) => s.id.split('.')[0];
   const { inside, open } = haSummary(S);
-  // Überblick: Werte, Schlösser, Fenster
-  const stats = [];
-  if (inside != null) stats.push(['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume']);
+  // Überblick in fester Anordnung, zwei Kästchen pro Reihe; null = leerer Platzhalter
   const roomSensors = (() => { try { return JSON.parse(settings.ha_room_sensors || '[]'); } catch { return []; } })();
-  // Energie in fester Anordnung: oben Dach-PV und Hausspeicher, darunter HiBattery Leistung und Ladestand
-  const ENERGY = ['sensor.solarnet_pv_leistung', 'sensor.technik_stromspeicher_pv_anlage_relative_charged_capacity', 'sensor.technik_stromspeicher_hibattery_akkuleistung', 'sensor.technik_stromspeicher_hibattery_batterie'];
-  for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id) && !isBattery(x) && !ENERGY.includes(x.id))) stats.push([haName(s), haPower(s), '']);
   const lockBtn = (s) => {
     if (!data.canRun || !['locked', 'unlocked'].includes(s.state)) return null;
     const unlock = s.state === 'locked';
@@ -904,15 +899,28 @@ async function viewHaus() {
       haCache = null; setTimeout(render, 2500);
     } });
   };
-  for (const s of S.filter((x) => dom(x) === 'lock')) stats.push([haName(s), HA_STATE[s.state] || s.state, '', s.state === 'unlocked', lockBtn(s)]);
+  const box = ([l, v, sub, warn, extra]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null, extra || null);
+  const used = new Set();
+  const sens = (id) => { const s = S.find((x) => x.id === id); if (!s) return null; used.add(id); return [haName(s), haPower(s), '']; };
+  const lock = S.find((x) => dom(x) === 'lock' && x.id.startsWith('lock.eingang')) || S.find((x) => dom(x) === 'lock');
+  if (lock) used.add(lock.id);
   const lowBat = S.filter(isLowBat);
-  if (lowBat.length) stats.push(['Batterien', `${lowBat.length} schwach`, lowBat.map((s) => (data.areas?.[s.id]?.[0] || '') + ' ' + haName(s).replace(/\s*batterie(alarm)?/i, '')).join(', '), true]);
   const openings = S.filter(isOpening);
-  if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
+  const grid = [
+    [sens('sensor.castelletto_de_hipf_aussentemperatur'), inside != null ? ['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume'] : null],
+    [sens('sensor.solarnet_leistung_verbrauch'), sens('sensor.solarnet_leistung_netzbezug')],
+    [sens('sensor.carport_zapfsaule_leistung'), null],
+    [sens('sensor.solarnet_pv_leistung'), sens('sensor.technik_stromspeicher_pv_anlage_relative_charged_capacity')],
+    [sens('sensor.technik_stromspeicher_hibattery_akkuleistung'), sens('sensor.technik_stromspeicher_hibattery_batterie')],
+    [lock ? [haName(lock), HA_STATE[lock.state] || lock.state, '', lock.state === 'unlocked', lockBtn(lock)] : null,
+      openings.length ? ['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0] : null],
+    [lowBat.length ? ['Alarme', `${lowBat.length} Batterie${lowBat.length > 1 ? 'n' : ''} schwach`, lowBat.map((s) => (data.areas?.[s.id]?.[0] || '') + ' ' + haName(s).replace(/\s*batterie(alarm)?/i, '')).join(', '), true] : ['Alarme', 'keine', ''], null],
+  ];
+  // Weitere freigegebene Werte, die in keinem Raum stehen, kommen unten dazu
+  const rest = S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id) && !isBattery(x) && !used.has(x.id)).map((s) => [haName(s), haPower(s), '']);
+  for (let i = 0; i < rest.length; i += 2) grid.push([rest[i], rest[i + 1] || null]);
   wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
-    h('div', { class: 'score' }, stats.map(([l, v, sub, warn, extra]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null, extra || null))),
-    S.some((x) => ENERGY.includes(x.id)) ? h('div', { class: 'score energy' }, ENERGY.map((id) => { const s = S.find((x) => x.id === id); return s ? h('div', { class: 'scorebox stat' }, h('span', { class: 'meta', text: haName(s) }), h('span', { class: 'big', text: haPower(s) })) : h('div', { class: 'scorebox stat empty' }); })) : null));
-  // Räume nach Stockwerk, in der Reihenfolge aus Home Assistant
+    h('div', { class: 'score fixed' }, grid.filter((r) => r[0] || r[1]).flat().map((c) => c ? box(c) : h('div', { class: 'scorebox stat empty' })))));
   const A = { ...(data.areas || {}) };
   // Gleich benannte Räume zusammenführen (z. B. "Home Theater" ohne Stockwerk und "Home Theatre" im Keller)
   const norm = (n) => n.toLowerCase().replace(/theatre/g, 'theater').replace(/[^a-z0-9äöüß]/g, '');
