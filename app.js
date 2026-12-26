@@ -891,7 +891,9 @@ async function viewHaus() {
   const stats = [];
   if (inside != null) stats.push(['Innen', (Math.round(inside * 10) / 10).toLocaleString('de-AT') + '°', 'Durchschnitt der Räume']);
   const roomSensors = (() => { try { return JSON.parse(settings.ha_room_sensors || '[]'); } catch { return []; } })();
-  for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id) && !isBattery(x))) stats.push([haName(s), haPower(s), '']);
+  // Energie in fester Anordnung: oben Dach-PV und Hausspeicher, darunter HiBattery Leistung und Ladestand
+  const ENERGY = ['sensor.solarnet_pv_leistung', 'sensor.technik_stromspeicher_pv_anlage_relative_charged_capacity', 'sensor.technik_stromspeicher_hibattery_akkuleistung', 'sensor.technik_stromspeicher_hibattery_batterie'];
+  for (const s of S.filter((x) => dom(x) === 'sensor' && !roomSensors.includes(x.id) && !isBattery(x) && !ENERGY.includes(x.id))) stats.push([haName(s), haPower(s), '']);
   const lockBtn = (s) => {
     if (!data.canRun || !['locked', 'unlocked'].includes(s.state)) return null;
     const unlock = s.state === 'locked';
@@ -908,7 +910,8 @@ async function viewHaus() {
   const openings = S.filter(isOpening);
   if (openings.length) stats.push(['Fenster und Türen', open.length ? `${open.length} offen` : 'alles zu', open.map(haName).join(', '), open.length > 0]);
   wrap.append(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Überblick' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Aktualisieren', onclick: () => { haCache = null; render(); } })),
-    h('div', { class: 'score' }, stats.map(([l, v, sub, warn, extra]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null, extra || null)))));
+    h('div', { class: 'score' }, stats.map(([l, v, sub, warn, extra]) => h('div', { class: 'scorebox stat' + (warn ? ' warn' : '') }, h('span', { class: 'meta', text: l }), h('span', { class: 'big', text: v }), sub ? h('span', { class: 'meta', text: sub }) : null, extra || null))),
+    S.some((x) => ENERGY.includes(x.id)) ? h('div', { class: 'score energy' }, ENERGY.map((id) => { const s = S.find((x) => x.id === id); return s ? h('div', { class: 'scorebox stat' }, h('span', { class: 'meta', text: haName(s) }), h('span', { class: 'big', text: haPower(s) })) : h('div', { class: 'scorebox stat empty' }); })) : null));
   // Räume nach Stockwerk, in der Reihenfolge aus Home Assistant
   const A = { ...(data.areas || {}) };
   // Gleich benannte Räume zusammenführen (z. B. "Home Theater" ohne Stockwerk und "Home Theatre" im Keller)
