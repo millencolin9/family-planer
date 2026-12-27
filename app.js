@@ -522,7 +522,7 @@ async function viewEssen() {
 }
 
 /* ---------- Rezepte ---------- */
-const RC_CATS = ['Fleisch', 'Wild', 'Huhn', 'Fisch', 'Vegetarisch', 'Suppe', 'Süßes', 'Sonstiges'];
+const RC_CATS = ['Fleisch', 'Wild', 'Huhn', 'Fisch', 'Vegetarisch', 'Suppe', 'Pies', 'Brot', 'Süßes', 'Sonstiges'];
 let rcSearch = '', rcCat = '', rcOpen = null, rcJump = false;
 const rcLines = (text) => text.split('\n').map((x) => x.trim()).filter(Boolean);
 function showRecipe(id) {
@@ -561,12 +561,15 @@ function recipeCard(recipes) {
   const ul = h('ul', { class: 'list' });
   const detail = (rec) => {
     const day = h('input', { type: 'date', required: true, value: ymd(new Date()) });
-    const ing = rcLines(rec.ingredients), steps = rcLines(rec.steps);
+    const ing = rcLines(rec.ingredients), all = rcLines(rec.steps);
+    // Eine Zeile "Quelle: …" ist kein Schritt und steht darunter
+    const isSource = (x) => x.startsWith('Quelle:'), steps = all.filter((x) => !isSource(x)), source = all.filter(isSource);
     return h('div', { class: 'recipe-body' },
       h('p', { class: 'grp', text: `Zutaten für ${rec.servings} ${rec.servings === 1 ? 'Portion' : 'Portionen'}` }),
       ing.length ? h('ul', {}, ing.map((x) => h('li', { text: x }))) : h('p', { class: 'empty', text: 'Keine Zutaten eingetragen.' }),
       h('p', { class: 'grp', text: 'Zubereitung' }),
       steps.length ? h('ol', {}, steps.map((x) => h('li', { text: x }))) : h('p', { class: 'empty', text: 'Keine Zubereitung eingetragen.' }),
+      source.map((x) => h('p', { class: 'meta', text: x })),
       adult() && h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); planRecipe(rec, day.value); } }, lab('Tag', day, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Einplanen' })),
       adult() && h('div', { class: 'btns' },
         h('button', { class: 'btn quiet small', type: 'button', onclick: () => box.replaceChildren(recipeForm(rec, 'Speichern', (v) => act(sb.from('recipes').update(v).eq('id', rec.id), 'Rezept gespeichert.'), render)) }, icon('edit'), 'Bearbeiten'),
@@ -689,7 +692,8 @@ async function viewTruhe() {
     }
     // Rezepte aus der Sammlung, in denen etwas aus der Truhe vorkommt
     for (const rec of recipes) {
-      if (out.some((o) => o.dish === rec.name)) continue;
+      // Brot backt man nicht aus der Truhe, sonst käme zu eingefrorenem Brot jedes Brotrezept
+      if (rec.category === 'Brot' || out.some((o) => o.dish === rec.name)) continue;
       const text = (rec.name + '\n' + rec.ingredients).toLowerCase(), kinds = animalsIn(text);
       const hit = vis.find((it) => sameAnimal(it.name, kinds) && it.name.toLowerCase().split(/[^\p{L}]+/u).some((w) => w.length >= 4 && text.includes(w)));
       if (hit) out.push({ dish: rec.name, it: hit });
