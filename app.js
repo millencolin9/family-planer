@@ -517,37 +517,69 @@ async function viewEssen() {
 
 /* ---------- Gefriertruhe ---------- */
 let fzSearch = '';
+const FZ_UNITS = ['Stk', 'Pkg', 'kg'];
+// Essensvorschläge: Gericht und Stichwörter, die zu einem Truheninhalt passen
+const FZ_DISHES = [
+  ['Spaghetti Bolognese', /faschiert|hackfleisch|bolognese|ragu/], ['Lasagne', /faschiert|hackfleisch|lasagne/], ['Fleischlaberl mit Erdäpfelpüree', /faschiert|hackfleisch|laberl|laibchen/],
+  ['Gulasch mit Nockerl', /gulasch|rindfleisch|rindsschulter|wadschinken/], ['Rindsuppe mit Frittaten', /suppenfleisch|rindsuppe|frittaten|tafelspitz/],
+  ['Wiener Schnitzel mit Erdäpfelsalat', /schnitzel|kalb|schwein/], ['Schweinsbraten mit Knödel', /schweinsbraten|schopf|karree/],
+  ['Backhendl mit Salat', /hendl|huhn|hühner|hähnchen|chicken|pute/], ['Hühnercurry mit Reis', /hendl|huhn|hühner|hähnchen|chicken|pute/],
+  ['Lachs mit Ofengemüse', /lachs|forelle|saibling/], ['Fischstäbchen mit Erdäpfelpüree', /fischstäbchen|fisch/],
+  ['Ćevapčići mit Ajvar und Reis', /cevap|ćevap/], ['Burger', /burger|patties/], ['Leberkässemmel', /leberkäs/], ['Würstel mit Senf und Gebäck', /würst|frankfurter|käsekrainer/],
+  ['Pizza', /pizza/], ['Pommes mit Schnitzel', /pommes|wedges/],
+  ['Cremespinat mit Spiegelei und Erdäpfeln', /spinat/], ['Risi-Bisi', /erbsen/], ['Gemüsesuppe', /gemüse|karotte|brokkoli|bohnen|suppengrün/],
+  ['Kaiserschmarrn mit Beerenröster', /beere|himbeer|erdbeer|heidelbeer|ribisel/], ['Marillenknödel', /marille|knödel/], ['Germknödel', /germknödel/],
+  ['Jause mit frischem Gebäck', /brot|semmel|gebäck|weckerl|baguette/],
+];
+const fzQty = (n) => (Math.round(Number(n) * 10) / 10).toLocaleString('de-AT');
 async function viewTruhe() {
   chrome('Gefriertruhe', true);
   const items = await q(sb.from('freezer').select('*').order('added').order('id'));
   const name = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. Bolognese' });
-  const qty = h('input', { type: 'number', min: 1, max: 99, value: 1, inputmode: 'numeric' });
-  const place = h('input', { type: 'text', maxlength: 40, list: 'fz-places', placeholder: 'z. B. Oben' });
+  const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
+  const unit = h('select', {}, FZ_UNITS.map((u) => h('option', { value: u, text: u })));
   const date = h('input', { type: 'date', value: ymd(new Date()) });
-  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), lab('Anzahl', qty, 'w-qty'), lab('Fach', place, 'grow'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
-  form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), qty: parseInt(qty.value, 10) || 1, place: place.value.trim(), added: date.value || ymd(new Date()) })); });
+  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-qty'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+  form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), qty: Math.min(999, Math.max(0.1, Number(String(qty.value).replace(',', '.')) || 1)), unit: unit.value, added: date.value || ymd(new Date()) })); });
   const search = h('input', { type: 'search', value: fzSearch, placeholder: 'In der Truhe suchen', 'aria-label': 'In der Truhe suchen' });
   const ul = h('ul', { class: 'list' });
-  const adjust = (it, delta) => { const n = it.qty + delta; act(n <= 0 ? sb.from('freezer').delete().eq('id', it.id) : sb.from('freezer').update({ qty: Math.min(99, n) }).eq('id', it.id)); };
+  const ideas = h('div', {});
+  const step = (it) => (it.unit === 'kg' ? 0.5 : 1);
+  const adjust = (it, delta) => { const n = Math.round((Number(it.qty) + delta) * 10) / 10; act(n <= 0 ? sb.from('freezer').delete().eq('id', it.id) : sb.from('freezer').update({ qty: Math.min(999, n) }).eq('id', it.id)); };
+  const months = (it) => Math.floor((Date.now() - new Date(it.added + 'T00:00').getTime()) / 864e5 / 30.4);
+  function suggest(vis) {
+    const out = [];
+    for (const [dish, re] of FZ_DISHES) {
+      const hit = vis.find((it) => re.test(it.name.toLowerCase()));
+      if (hit && !out.some((o) => o.dish === dish)) out.push({ dish, it: hit });
+    }
+    // Was schon länger drin ist und zu keinem Gericht passt: aufbrauchen
+    for (const it of vis) if (months(it) >= 3 && !out.some((o) => o.it === it)) out.push({ dish: it.name + ' aufbrauchen', it });
+    out.sort((a, b) => a.it.added.localeCompare(b.it.added));
+    const today = ymd(new Date());
+    ideas.replaceChildren(...(out.length ? [h('h3', { class: 'sub-head', text: 'Was kochen wir damit?' }), h('ul', { class: 'list' }, out.slice(0, 5).map(({ dish, it }) => h('li', {},
+      h('div', { class: 'grow-txt' }, h('strong', { text: dish }), h('span', { class: 'meta', text: `mit ${it.name}` + (months(it) >= 1 ? `, seit ${months(it)} Mon. in der Truhe` : '') })),
+      h('button', { class: 'btn quiet small', type: 'button', text: 'Heute essen', onclick: () => act(sb.from('meals').upsert({ day: today, text: dish }), `${dish} steht für heute im Essensplan.`) }))))] : []));
+  }
   function fill() {
     fzSearch = search.value; const s = fzSearch.trim().toLowerCase();
-    const vis = items.filter((it) => !s || it.name.toLowerCase().includes(s) || it.place.toLowerCase().includes(s));
+    const vis = items.filter((it) => !s || it.name.toLowerCase().includes(s));
     ul.replaceChildren(...(vis.length ? vis.map((it) => {
-      const m = Math.floor((Date.now() - new Date(it.added + 'T00:00').getTime()) / 864e5 / 30.4);
+      const m = months(it);
       const meta = [it.place, 'eingefroren ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
       return h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: it.name }), h('span', { class: 'meta', text: meta })),
         h('span', { class: 'chip' + (m >= 6 ? ' warn' : ''), text: m < 1 ? 'frisch' : m + ' Mon.' }),
         h('div', { class: 'stepper' },
-          h('button', { type: 'button', 'aria-label': 'Eine Packung entnehmen', onclick: () => adjust(it, -1) }, icon('minus')),
-          h('output', { text: String(it.qty) }),
-          h('button', { type: 'button', 'aria-label': 'Eine Packung dazu', onclick: () => adjust(it, 1) }, icon('plus'))),
+          h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => adjust(it, -step(it)) }, icon('minus')),
+          h('output', { text: `${fzQty(it.qty)} ${it.unit || 'Stk'}` }),
+          h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => adjust(it, step(it)) }, icon('plus'))),
         h('button', { class: 'iconbtn del', type: 'button', 'aria-label': it.name + ' ganz entfernen', onclick: () => act(sb.from('freezer').delete().eq('id', it.id)) }, icon('x')));
     }) : [h('li', {}, h('p', { class: 'empty', text: items.length ? 'Nichts gefunden.' : 'Die Truhe ist leer. Trage oben ein, was du einfrierst.' }))]));
+    suggest(vis);
   }
   search.addEventListener('input', fill); fill();
-  const total = items.reduce((n, it) => n + it.qty, 0);
-  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Gefriertruhe' }), h('p', { class: 'sub', text: items.length ? `${items.length} Sorten, ${total} Packungen, Ältestes zuerst` : '' })),
-    form, h('datalist', { id: 'fz-places' }, ['Oben', 'Mitte', 'Unten', 'Korb 1', 'Korb 2'].map((v) => h('option', { value: v }))), search, ul));
+  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Gefriertruhe' }), h('p', { class: 'sub', text: items.length ? `${items.length} Sorten, Ältestes zuerst` : '' })),
+    form, search, ul, ideas));
 }
 
 /* ---------- Nummern ---------- */

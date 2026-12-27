@@ -248,3 +248,5 @@ input[type="email"] { font: inherit; font-size: 16px; color: var(--ink); backgro
 .room .chips { gap: 6px; }
 .room button.chip { display: inline-flex; align-items: center; gap: 4px; }
 .room button.chip svg { width: 14px; height: 14px; }
+.sub-head { font-family: var(--font-head); font-size: 1rem; margin: 18px 0 6px; }
+.stepper output { white-space: nowrap; }
