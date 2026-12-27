@@ -532,20 +532,62 @@ const FZ_DISHES = [
   ['Jause mit frischem Gebäck', /brot|semmel|gebäck|weckerl|baguette/],
 ];
 const fzQty = (n) => (Math.round(Number(n) * 10) / 10).toLocaleString('de-AT');
+// Eingabe auf eine Nachkommastelle, höchstens 999; leer, ungültig oder negativ ergibt 0
+const fzNum = (v) => Math.min(999, Math.max(0, Math.round(Number(String(v).replace(',', '.')) * 10) / 10 || 0));
 async function viewTruhe() {
   chrome('Gefriertruhe', true);
-  const items = await q(sb.from('freezer').select('*').order('added').order('id'));
+  const today = ymd(new Date());
+  const [items, planned] = await Promise.all([
+    q(sb.from('freezer').select('*').order('added').order('id')),
+    q(sb.from('meals').select('text').eq('day', today).maybeSingle())]);
   const name = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. Bolognese' });
   const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
   const unit = h('select', {}, FZ_UNITS.map((u) => h('option', { value: u, text: u })));
   const date = h('input', { type: 'date', value: ymd(new Date()) });
   const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-qty'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
-  form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), qty: Math.min(999, Math.max(0.1, Number(String(qty.value).replace(',', '.')) || 1)), unit: unit.value, added: date.value || ymd(new Date()) })); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), qty: fzNum(qty.value) || 1, unit: unit.value, added: date.value || ymd(new Date()) })); });
   const search = h('input', { type: 'search', value: fzSearch, placeholder: 'In der Truhe suchen', 'aria-label': 'In der Truhe suchen' });
   const ul = h('ul', { class: 'list' });
   const ideas = h('div', {});
   const step = (it) => (it.unit === 'kg' ? 0.5 : 1);
-  const adjust = (it, delta) => { const n = Math.round((Number(it.qty) + delta) * 10) / 10; act(n <= 0 ? sb.from('freezer').delete().eq('id', it.id) : sb.from('freezer').update({ qty: Math.min(999, n) }).eq('id', it.id)); };
+  const setQty = (it, qty) => { const n = Math.round(qty * 10) / 10; return n <= 0 ? sb.from('freezer').delete().eq('id', it.id) : sb.from('freezer').update({ qty: Math.min(999, n) }).eq('id', it.id); };
+  const adjust = (it, delta) => act(setQty(it, Number(it.qty) + delta));
+  // Zeile durch ein kleines Formular ersetzen; "Abbrechen" oder Escape stellt sie wieder her
+  function inline(li, label, fields, okText, onOk) {
+    const old = [...li.childNodes];
+    const close = () => li.replaceChildren(...old);
+    const f = h('form', { class: 'row grow', 'aria-label': label }, fields,
+      h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'submit', text: okText }), h('button', { class: 'btn quiet small', type: 'button', text: 'Abbrechen', onclick: close })));
+    f.addEventListener('submit', async (e) => { e.preventDefault(); const b = $('button[type="submit"]', f); b.disabled = true; try { await onOk(); } finally { b.disabled = false; } });
+    f.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    li.replaceChildren(f); $('input', f).focus();
+  }
+  function edit(it, li) {
+    const n = h('input', { type: 'text', maxlength: 80, required: true, value: it.name });
+    const m = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', required: true, value: Number(it.qty), inputmode: 'decimal' });
+    const u = h('select', {}, FZ_UNITS.map((x) => h('option', { value: x, text: x, selected: x === (it.unit || 'Stk') })));
+    const d = h('input', { type: 'date', required: true, value: it.added });
+    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-qty'), lab('Eingefroren', d, 'w-date')], 'Speichern', async () => {
+      const name = n.value.trim(); if (!name) { toast('Bitte einen Namen eintragen.'); return; }
+      await act(sb.from('freezer').update({ name, qty: fzNum(m.value) || 0.1, unit: u.value, added: d.value }).eq('id', it.id), 'Gespeichert.');
+    });
+  }
+  // "Heute essen": Gericht in den Essensplan, Menge aus der Truhe nehmen
+  function eatToday(dish, it, li) {
+    const have = Number(it.qty), un = it.unit || 'Stk';
+    const m = h('input', { type: 'number', min: 0, max: have, step: 'any', required: true, value: Math.min(have, step(it)), inputmode: 'decimal' });
+    const hint = `${dish}: ${fzQty(have)} ${un} ${it.name} in der Truhe.` + (planned?.text && planned.text !== dish ? ` Ersetzt heute "${planned.text}".` : '');
+    inline(li, dish + ' heute essen', [h('p', { class: 'note full', text: hint }), lab(`Herausnehmen (${un})`, m, 'w-take')], 'Heute essen', async () => {
+      const take = Math.min(have, fzNum(m.value)), left = Math.round((have - take) * 10) / 10;
+      const { error } = await sb.from('meals').upsert({ day: today, text: dish.slice(0, 120) });
+      if (error) { toast('Das hat nicht geklappt: ' + error.message); return; }
+      const msg = `${dish} steht für heute im Essensplan.`;
+      if (!take) { toast(msg); render(); return; }
+      const res = await setQty(it, left);
+      toast(res.error ? `${msg} Die Menge in der Truhe wurde aber nicht geändert: ${res.error.message}` : `${msg} ${left > 0 ? `Noch ${fzQty(left)} ${un} ${it.name} in der Truhe.` : `${it.name} ist damit aufgebraucht.`}`);
+      render();
+    });
+  }
   const months = (it) => Math.floor((Date.now() - new Date(it.added + 'T00:00').getTime()) / 864e5 / 30.4);
   function suggest(vis) {
     const out = [];
@@ -556,10 +598,9 @@ async function viewTruhe() {
     // Was schon länger drin ist und zu keinem Gericht passt: aufbrauchen
     for (const it of vis) if (months(it) >= 3 && !out.some((o) => o.it === it)) out.push({ dish: it.name + ' aufbrauchen', it });
     out.sort((a, b) => a.it.added.localeCompare(b.it.added));
-    const today = ymd(new Date());
-    ideas.replaceChildren(...(out.length ? [h('h3', { class: 'sub-head', text: 'Was kochen wir damit?' }), h('ul', { class: 'list' }, out.slice(0, 5).map(({ dish, it }) => h('li', {},
+    ideas.replaceChildren(...(out.length ? [h('h3', { class: 'sub-head', text: 'Was kochen wir damit?' }), h('ul', { class: 'list' }, out.slice(0, 5).map(({ dish, it }) => { const li = h('li', {},
       h('div', { class: 'grow-txt' }, h('strong', { text: dish }), h('span', { class: 'meta', text: `mit ${it.name}` + (months(it) >= 1 ? `, seit ${months(it)} Mon. in der Truhe` : '') })),
-      h('button', { class: 'btn quiet small', type: 'button', text: 'Heute essen', onclick: () => act(sb.from('meals').upsert({ day: today, text: dish }), `${dish} steht für heute im Essensplan.`) }))))] : []));
+      h('button', { class: 'btn quiet small', type: 'button', text: 'Heute essen', onclick: () => eatToday(dish, it, li) })); return li; }))] : []));
   }
   function fill() {
     fzSearch = search.value; const s = fzSearch.trim().toLowerCase();
@@ -567,13 +608,15 @@ async function viewTruhe() {
     ul.replaceChildren(...(vis.length ? vis.map((it) => {
       const m = months(it);
       const meta = [it.place, 'eingefroren ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
-      return h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: it.name }), h('span', { class: 'meta', text: meta })),
+      const li = h('li', { class: 'fz' }, h('div', { class: 'grow-txt' }, h('strong', { text: it.name }), h('span', { class: 'meta', text: meta })),
         h('span', { class: 'chip' + (m >= 6 ? ' warn' : ''), text: m < 1 ? 'frisch' : m + ' Mon.' }),
         h('div', { class: 'stepper' },
           h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => adjust(it, -step(it)) }, icon('minus')),
           h('output', { text: `${fzQty(it.qty)} ${it.unit || 'Stk'}` }),
           h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => adjust(it, step(it)) }, icon('plus'))),
+        h('button', { class: 'iconbtn', type: 'button', 'aria-label': it.name + ' bearbeiten', onclick: () => edit(it, li) }, icon('edit')),
         h('button', { class: 'iconbtn del', type: 'button', 'aria-label': it.name + ' ganz entfernen', onclick: () => act(sb.from('freezer').delete().eq('id', it.id)) }, icon('x')));
+      return li;
     }) : [h('li', {}, h('p', { class: 'empty', text: items.length ? 'Nichts gefunden.' : 'Die Truhe ist leer. Trage oben ein, was du einfrierst.' }))]));
     suggest(vis);
   }

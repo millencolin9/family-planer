@@ -250,3 +250,10 @@ input[type="email"] { font: inherit; font-size: 16px; color: var(--ink); backgro
 .room button.chip svg { width: 14px; height: 14px; }
 .sub-head { font-family: var(--font-head); font-size: 1rem; margin: 18px 0 6px; }
 .stepper output { white-space: nowrap; }
+.w-take { flex: 0 1 150px; }
+form.row .full { flex: 1 1 100%; }
+@media (max-width: 560px) {
+  .list li.fz { flex-wrap: wrap; }
+  .fz > .grow-txt { flex: 1 1 calc(100% - 90px); }
+  .fz > .stepper { margin-right: auto; }
+}
