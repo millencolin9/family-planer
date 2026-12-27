@@ -257,3 +257,15 @@ form.row .full { flex: 1 1 100%; }
   .fz > .grow-txt { flex: 1 1 calc(100% - 90px); }
   .fz > .stepper { margin-right: auto; }
 }
+textarea { font: inherit; font-size: 16px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; resize: vertical; }
+textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.meal-act { display: flex; gap: 6px; justify-content: flex-end; }
+.list li.recipe { display: block; padding: 0; }
+.recipe-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 0; border: 0; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.recipe-head strong { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.recipe-head svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.recipe-body { display: flex; flex-direction: column; gap: 10px; padding: 0 0 14px; }
+.recipe-body ul, .recipe-body ol { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
+.recipe-body ul { list-style: disc; }
+.recipe-body li { display: list-item; padding: 0; border: 0; }
+.recipe-head .meta { white-space: nowrap; flex: none; }

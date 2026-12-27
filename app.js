@@ -494,36 +494,127 @@ let mealWeek = 0;
 async function viewEssen() {
   chrome('Essen', true);
   const mon = addDays(mondayOf(new Date()), mealWeek * 7);
-  const rows = await q(sb.from('meals').select('*').gte('day', ymd(mon)).lte('day', ymd(addDays(mon, 6))));
+  const [rows, recipes] = await Promise.all([
+    q(sb.from('meals').select('*').gte('day', ymd(mon)).lte('day', ymd(addDays(mon, 6)))),
+    q(sb.from('recipes').select('*').order('name'))]);
+  const recipeFor = (text) => recipes.find((x) => x.name.toLowerCase() === text.trim().toLowerCase());
   const M = Object.fromEntries(rows.map((r) => [r.day, r.text]));
   const todayKey = ymd(new Date());
   const list = h('div', { class: 'meals' }, DAYS.map((d, i) => {
     const day = addDays(mon, i), key = ymd(day), t = M[key] || '';
-    const inp = adult() ? h('input', { type: 'text', maxlength: 120, value: t, placeholder: 'noch offen', 'aria-label': 'Essen am ' + d[1] }) : h('span', { class: 'meal-text', text: t || 'noch offen' });
+    const inp = adult() ? h('input', { type: 'text', maxlength: 120, value: t, list: 'rezeptnamen', placeholder: 'noch offen', 'aria-label': 'Essen am ' + d[1] }) : h('span', { class: 'meal-text', text: t || 'noch offen' });
     inp.onchange = () => { const v = inp.value.trim(); act(v ? sb.from('meals').upsert({ day: key, text: v }) : sb.from('meals').delete().eq('day', key), 'Gespeichert.'); };
     const link = t ? h('a', { class: 'iconbtn', target: '_blank', rel: 'noopener', title: 'In Google Kalender eintragen', 'aria-label': 'In Google Kalender eintragen',
       href: 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('Essen: ' + t) + '&dates=' + key.replace(/-/g, '') + '/' + ymd(addDays(day, 1)).replace(/-/g, '') }, icon('cal')) : h('span');
-    return h('div', { class: 'meal' + (key === todayKey ? ' today' : '') }, h('b', {}, d[0], h('small', { text: `${day.getDate()}.${day.getMonth() + 1}.` })), inp, link);
+    return h('div', { class: 'meal' + (key === todayKey ? ' today' : '') }, h('b', {}, d[0], h('small', { text: `${day.getDate()}.${day.getMonth() + 1}.` })), inp, h('div', { class: 'meal-act' },
+      recipeFor(t) && h('button', { class: 'iconbtn', type: 'button', title: 'Rezept ansehen', 'aria-label': 'Rezept ansehen: ' + t, onclick: () => showRecipe(recipeFor(t).id) }, icon('food')), link));
   }));
   const nav = (n) => () => { mealWeek += n; render(); };
-  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Essensplan' }), h('p', { class: 'sub', text: adult() ? 'Gemeinsam für alle' : 'Nur ansehen' })),
+  main.replaceChildren(h('div', { class: 'cols' }, h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Essensplan' }), h('p', { class: 'sub', text: adult() ? 'Gemeinsam für alle' : 'Nur ansehen' })),
     h('div', { class: 'weekbar' },
       h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Vorige Woche', onclick: nav(-1) }, icon('back')),
       h('strong', { text: `KW ${isoWeek(mon)} · ${fmtShort.format(mon)} bis ${fmtShort.format(addDays(mon, 6))}` }),
       h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Nächste Woche', onclick: nav(1) }, icon('next')),
       mealWeek ? h('button', { class: 'btn quiet small', type: 'button', text: 'Diese Woche', onclick: () => { mealWeek = 0; render(); } }) : null),
-    list, h('p', { class: 'note', text: 'Das Kalender-Symbol öffnet Google Kalender mit einem fertigen Ganztags-Termin.' })));
+    list, h('p', { class: 'note', text: 'Das Kalender-Symbol öffnet Google Kalender mit einem fertigen Ganztags-Termin.' }),
+    h('datalist', { id: 'rezeptnamen' }, recipes.map((x) => h('option', { value: x.name })))), recipeCard(recipes)));
+  if (rcJump) { rcJump = false; $('.recipe.open')?.scrollIntoView({ block: 'start' }); }
+}
+
+/* ---------- Rezepte ---------- */
+const RC_CATS = ['Fleisch', 'Wild', 'Huhn', 'Fisch', 'Vegetarisch', 'Suppe', 'Süßes', 'Sonstiges'];
+let rcSearch = '', rcCat = '', rcOpen = null, rcJump = false;
+const rcLines = (text) => text.split('\n').map((x) => x.trim()).filter(Boolean);
+function showRecipe(id) {
+  rcOpen = id; rcSearch = ''; rcCat = ''; rcJump = true;
+  if (location.hash === '#essen') render(); else location.hash = '#essen';
+}
+function recipeForm(rec, okText, onSave, onCancel) {
+  const name = h('input', { type: 'text', maxlength: 80, required: true, value: rec?.name, placeholder: 'z. B. Omas Apfelstrudel' });
+  const cat = h('select', {}, RC_CATS.map((c) => h('option', { value: c, text: c, selected: c === (rec?.category || 'Fleisch') })));
+  const serv = h('input', { type: 'number', min: 1, max: 50, required: true, value: rec?.servings || 4, inputmode: 'numeric' });
+  const ing = h('textarea', { rows: 6, maxlength: 4000, placeholder: 'Eine Zutat pro Zeile', text: rec?.ingredients });
+  const steps = h('textarea', { rows: 6, maxlength: 8000, placeholder: 'Ein Schritt pro Zeile', text: rec?.steps });
+  const btn = h('button', { class: 'btn', type: 'submit', text: okText });
+  const f = h('form', { class: 'row', 'aria-label': rec ? rec.name + ' bearbeiten' : 'Neues Rezept' }, lab('Name', name, 'full'), lab('Art', cat, 'grow'), lab('Portionen', serv, 'w-qty'), lab('Zutaten', ing, 'full'), lab('Zubereitung', steps, 'full'),
+    h('div', { class: 'btns' }, btn, h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: onCancel })));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!name.value.trim()) { toast('Bitte einen Namen eintragen.'); return; }
+    btn.disabled = true;
+    try { await onSave({ name: name.value.trim(), category: cat.value, servings: Math.min(50, Math.max(1, parseInt(serv.value, 10) || 4)), ingredients: ing.value.trim(), steps: steps.value.trim() }); } finally { btn.disabled = false; }
+  });
+  return f;
+}
+async function planRecipe(rec, day) {
+  if (!day) { toast('Bitte einen Tag wählen.'); return; }
+  const { data, error } = await sb.from('meals').select('text').eq('day', day).maybeSingle();
+  if (error) { toast('Das hat nicht geklappt: ' + error.message); return; }
+  const when = fmtLong.format(new Date(day + 'T00:00'));
+  if (data?.text && data.text !== rec.name && !confirm(`Am ${when} steht schon "${data.text}". Ersetzen?`)) return;
+  await act(sb.from('meals').upsert({ day, text: rec.name }), `${rec.name} ist für ${when} eingeplant.`);
+}
+function recipeCard(recipes) {
+  const box = h('div', {});
+  const search = h('input', { type: 'search', value: rcSearch, placeholder: 'Rezept oder Zutat suchen', 'aria-label': 'Rezept oder Zutat suchen' });
+  const chips = h('div', { class: 'chips' });
+  const ul = h('ul', { class: 'list' });
+  const detail = (rec) => {
+    const day = h('input', { type: 'date', required: true, value: ymd(new Date()) });
+    const ing = rcLines(rec.ingredients), steps = rcLines(rec.steps);
+    return h('div', { class: 'recipe-body' },
+      h('p', { class: 'grp', text: `Zutaten für ${rec.servings} ${rec.servings === 1 ? 'Portion' : 'Portionen'}` }),
+      ing.length ? h('ul', {}, ing.map((x) => h('li', { text: x }))) : h('p', { class: 'empty', text: 'Keine Zutaten eingetragen.' }),
+      h('p', { class: 'grp', text: 'Zubereitung' }),
+      steps.length ? h('ol', {}, steps.map((x) => h('li', { text: x }))) : h('p', { class: 'empty', text: 'Keine Zubereitung eingetragen.' }),
+      adult() && h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); planRecipe(rec, day.value); } }, lab('Tag', day, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Einplanen' })),
+      adult() && h('div', { class: 'btns' },
+        h('button', { class: 'btn quiet small', type: 'button', onclick: () => box.replaceChildren(recipeForm(rec, 'Speichern', (v) => act(sb.from('recipes').update(v).eq('id', rec.id), 'Rezept gespeichert.'), render)) }, icon('edit'), 'Bearbeiten'),
+        h('button', { class: 'btn quiet small', type: 'button', text: 'Löschen', onclick: () => { if (confirm(`Rezept "${rec.name}" wirklich löschen?`)) act(sb.from('recipes').delete().eq('id', rec.id), 'Rezept gelöscht.'); } })));
+  };
+  function fill() {
+    rcSearch = search.value; const s = rcSearch.trim().toLowerCase();
+    const cats = RC_CATS.filter((c) => recipes.some((x) => x.category === c));
+    if (!cats.includes(rcCat)) rcCat = '';
+    chips.replaceChildren(...['', ...cats].map((c) => h('button', { class: 'chip' + (c === rcCat ? ' on' : ''), type: 'button', 'aria-pressed': String(c === rcCat), text: c || 'Alle', onclick: () => { rcCat = c; fill(); } })));
+    const vis = recipes.filter((x) => (!rcCat || x.category === rcCat) && (!s || (x.name + '\n' + x.ingredients).toLowerCase().includes(s)));
+    ul.replaceChildren(...(vis.length ? vis.map((x) => {
+      const open = x.id === rcOpen;
+      return h('li', { class: 'recipe' + (open ? ' open' : '') },
+        h('button', { class: 'recipe-head', type: 'button', 'aria-expanded': String(open), onclick: () => { rcOpen = open ? null : x.id; fill(); } },
+          h('strong', { text: x.name }), h('span', { class: 'meta', text: x.category }), icon(open ? 'up' : 'down')),
+        open && detail(x));
+    }) : [h('li', {}, h('p', { class: 'empty', text: recipes.length ? 'Nichts gefunden.' : 'Noch keine Rezepte.' }))]));
+  }
+  search.addEventListener('input', fill); fill();
+  box.append(search, chips, ul); box.className = 'stack';
+  const add = () => box.replaceChildren(recipeForm(null, 'Hinzufügen', async (v) => {
+    const { data, error } = await sb.from('recipes').insert(v).select('id').single();
+    if (error) { toast('Das hat nicht geklappt: ' + error.message); return; }
+    toast('Rezept hinzugefügt.'); showRecipe(data.id);
+  }, render));
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Rezepte' }), h('p', { class: 'sub', text: `${recipes.length} in der Sammlung` })),
+    adult() && h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', onclick: add }, icon('plus'), 'Neues Rezept')), box);
 }
 
 /* ---------- Gefriertruhe ---------- */
 let fzSearch = '';
 const FZ_UNITS = ['Stk', 'Pkg', 'kg'];
-// Essensvorschläge: Gericht und Stichwörter, die zu einem Truheninhalt passen
+// Tierarten, damit z. B. zu Reh kein Schweinsbraten vorgeschlagen wird. Wild steht vorn, weil "Wildschwein" auch "schwein" enthält.
+const FZ_ANIMALS = [
+  ['wild', /(?<!\p{L})(reh|hirsch|wild|gams|hase|fasan)/u], ['schwein', /schwein/], ['kalb', /kalb/], ['rind', /(?<!\p{L})rind|beef|tafelspitz/u],
+  ['huhn', /huhn|hühner|hendl|hähnchen|chicken|(?<!\p{L})pute/u], ['ente', /(?<!\p{L})(ente|gans)/u], ['lamm', /lamm/], ['fisch', /fisch|lachs|forelle|saibling/],
+];
+// Suppe als Zutat zählt nicht als Tierart des Gerichts
+const animalsIn = (text) => { const t = text.toLowerCase().replace(/(rind|hühner)suppe/g, ''); return FZ_ANIMALS.filter(([, re]) => re.test(t)).map(([k]) => k); };
+const sameAnimal = (item, kinds) => { const a = animalsIn(item)[0]; return !a || !kinds.length || kinds.includes(a); };
+// Essensvorschläge: Gericht, Stichwörter, die zu einem Truheninhalt passen, und falls nötig die erlaubten Tierarten
 const FZ_DISHES = [
   ['Spaghetti Bolognese', /faschiert|hackfleisch|bolognese|ragu/], ['Lasagne', /faschiert|hackfleisch|lasagne/], ['Fleischlaberl mit Erdäpfelpüree', /faschiert|hackfleisch|laberl|laibchen/],
-  ['Gulasch mit Nockerl', /gulasch|rindfleisch|rindsschulter|wadschinken/], ['Rindsuppe mit Frittaten', /suppenfleisch|rindsuppe|frittaten|tafelspitz/],
-  ['Wiener Schnitzel mit Erdäpfelsalat', /schnitzel|kalb|schwein/], ['Schweinsbraten mit Knödel', /schweinsbraten|schopf|karree/],
+  ['Gulasch mit Nockerl', /gulasch|rindfleisch|rindsschulter|wadschinken/, ['rind', 'schwein', 'wild']], ['Rindsuppe mit Frittaten', /suppenfleisch|rindsuppe|frittaten|tafelspitz/],
+  ['Wiener Schnitzel mit Erdäpfelsalat', /schnitzel|kalb|schwein/, ['schwein', 'kalb', 'huhn']], ['Schweinsbraten mit Knödel', /schweinsbraten|schopf|karree/, ['schwein']],
   ['Backhendl mit Salat', /hendl|huhn|hühner|hähnchen|chicken|pute/], ['Hühnercurry mit Reis', /hendl|huhn|hühner|hähnchen|chicken|pute/],
+  ['Rehbraten mit Rotkraut', /(?<!\p{L})(reh|hirsch|wild)(?!\p{L}*(schopf|ragout|gulasch|faschiert|wurst|würst|schwein))/u], ['Rehragout mit Preiselbeeren', /(?<!\p{L})(reh|hirsch|wild)(?!\p{L}*(faschiert|wurst|würst|schwein|rücken|filet))/u],
   ['Lachs mit Ofengemüse', /lachs|forelle|saibling/], ['Fischstäbchen mit Erdäpfelpüree', /fischstäbchen|fisch/],
   ['Ćevapčići mit Ajvar und Reis', /cevap|ćevap/], ['Burger', /burger|patties/], ['Leberkässemmel', /leberkäs/], ['Würstel mit Senf und Gebäck', /würst|frankfurter|käsekrainer/],
   ['Pizza', /pizza/], ['Pommes mit Schnitzel', /pommes|wedges/],
@@ -537,9 +628,10 @@ const fzNum = (v) => Math.min(999, Math.max(0, Math.round(Number(String(v).repla
 async function viewTruhe() {
   chrome('Gefriertruhe', true);
   const today = ymd(new Date());
-  const [items, planned] = await Promise.all([
+  const [items, planned, recipes] = await Promise.all([
     q(sb.from('freezer').select('*').order('added').order('id')),
-    q(sb.from('meals').select('text').eq('day', today).maybeSingle())]);
+    q(sb.from('meals').select('text').eq('day', today).maybeSingle()),
+    q(sb.from('recipes').select('id,name,ingredients').order('name'))]);
   const name = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. Bolognese' });
   const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
   const unit = h('select', {}, FZ_UNITS.map((u) => h('option', { value: u, text: u })));
@@ -591,15 +683,24 @@ async function viewTruhe() {
   const months = (it) => Math.floor((Date.now() - new Date(it.added + 'T00:00').getTime()) / 864e5 / 30.4);
   function suggest(vis) {
     const out = [];
-    for (const [dish, re] of FZ_DISHES) {
-      const hit = vis.find((it) => re.test(it.name.toLowerCase()));
+    for (const [dish, re, kinds] of FZ_DISHES) {
+      const hit = vis.find((it) => re.test(it.name.toLowerCase()) && sameAnimal(it.name, kinds || animalsIn(dish)));
       if (hit && !out.some((o) => o.dish === dish)) out.push({ dish, it: hit });
+    }
+    // Rezepte aus der Sammlung, in denen etwas aus der Truhe vorkommt
+    for (const rec of recipes) {
+      if (out.some((o) => o.dish === rec.name)) continue;
+      const text = (rec.name + '\n' + rec.ingredients).toLowerCase(), kinds = animalsIn(text);
+      const hit = vis.find((it) => sameAnimal(it.name, kinds) && it.name.toLowerCase().split(/[^\p{L}]+/u).some((w) => w.length >= 4 && text.includes(w)));
+      if (hit) out.push({ dish: rec.name, it: hit });
     }
     // Was schon länger drin ist und zu keinem Gericht passt: aufbrauchen
     for (const it of vis) if (months(it) >= 3 && !out.some((o) => o.it === it)) out.push({ dish: it.name + ' aufbrauchen', it });
     out.sort((a, b) => a.it.added.localeCompare(b.it.added));
+    const recipeId = (dish) => recipes.find((x) => x.name === dish)?.id;
     ideas.replaceChildren(...(out.length ? [h('h3', { class: 'sub-head', text: 'Was kochen wir damit?' }), h('ul', { class: 'list' }, out.slice(0, 5).map(({ dish, it }) => { const li = h('li', {},
       h('div', { class: 'grow-txt' }, h('strong', { text: dish }), h('span', { class: 'meta', text: `mit ${it.name}` + (months(it) >= 1 ? `, seit ${months(it)} Mon. in der Truhe` : '') })),
+      recipeId(dish) && h('button', { class: 'iconbtn', type: 'button', title: 'Rezept ansehen', 'aria-label': 'Rezept ansehen: ' + dish, onclick: () => showRecipe(recipeId(dish)) }, icon('food')),
       h('button', { class: 'btn quiet small', type: 'button', text: 'Heute essen', onclick: () => eatToday(dish, it, li) })); return li; }))] : []));
   }
   function fill() {
