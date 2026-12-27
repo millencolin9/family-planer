@@ -233,7 +233,7 @@ async function viewStart() {
 /* ---------- Kacheln ---------- */
 function allTiles(openCount, soonCount) {
   const t = [
-    { key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal', primary: true },
+    { key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal' },
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
     { key: 'todo', label: 'To-do', route: 'todo', ic: 'check', badge: openCount || null },
     { key: 'stundenplan', label: 'Stundenplan', route: 'stundenplan', ic: 'grid' },
