@@ -1027,22 +1027,21 @@ async function viewGeburtstage() {
   chrome('Geburtstage', true);
   const list = upcoming(await loadBirthdays());
   const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Geburtstage und Jahrestage' }), h('p', { class: 'sub', text: 'Die nächsten zuerst. Auf der Startseite erscheinen sie 14 Tage vorher, die Push-Nachricht kommt nur am Tag selbst.' })));
-  if (adult()) {
-    const name = h('input', { type: 'text', maxlength: 60, required: true, placeholder: 'z. B. Oma Hilde' });
-    const day = h('input', { type: 'date', required: true });
-    const kind = h('select', {}, h('option', { value: 'Geburtstag', text: 'Geburtstag' }), h('option', { value: 'Jahrestag', text: 'Jahrestag' }));
-    const yk = h('input', { type: 'checkbox' }); yk.checked = true;
-    const note = h('input', { type: 'text', maxlength: 80, placeholder: 'z. B. Geschenkidee' });
-    const form = h('form', { class: 'row' }, lab('Name', name, 'grow'), lab('Datum', day, 'w-date'), lab('Art', kind, 'grow'), lab('Notiz', note, 'grow'),
-      h('label', { class: 'f check' }, yk, 'Jahr bekannt'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const twin = list.find((x) => x.b.kind === kind.value && x.b.day.slice(5) === day.value.slice(5) && sameName(x.b.name, name.value));
-      if (twin && !confirm(`${twin.b.name} steht an diesem Tag schon in der Liste. Trotzdem speichern?`)) return;
-      act(sb.from('birthdays').insert({ name: name.value.trim(), day: day.value, kind: kind.value, year_known: yk.checked, note: note.value.trim() }));
-    });
-    card.append(form);
-  }
+  const name = h('input', { type: 'text', maxlength: 60, required: true, placeholder: 'z. B. Oma Hilde' });
+  const day = h('input', { type: 'date', required: true });
+  const kind = h('select', {}, h('option', { value: 'Geburtstag', text: 'Geburtstag' }), h('option', { value: 'Jahrestag', text: 'Jahrestag' }));
+  const yk = h('input', { type: 'checkbox' }); yk.checked = true;
+  const note = h('input', { type: 'text', maxlength: 80, placeholder: 'z. B. Geschenkidee' });
+  const form = h('form', { class: 'row' }, lab('Name', name, 'grow'), lab('Datum', day, 'w-date'), lab('Art', kind, 'grow'), lab('Notiz', note, 'grow'),
+    h('label', { class: 'f check' }, yk, 'Jahr bekannt'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const twin = list.find((x) => x.b.kind === kind.value && x.b.day.slice(5) === day.value.slice(5) && sameName(x.b.name, name.value));
+    if (twin && !confirm(`${twin.b.name} steht an diesem Tag schon in der Liste. Trotzdem speichern?`)) return;
+    act(sb.from('birthdays').insert({ name: name.value.trim(), day: day.value, kind: kind.value, year_known: yk.checked, note: note.value.trim() }));
+  });
+  card.append(form);
+  if (!adult()) card.append(h('p', { class: 'note', text: 'Etwas falsch eingetragen? Löschen können nur Mama und Papa.' }));
   card.append(h('ul', { class: 'list' }, list.length ? list.map((x) => bdRow(x,
     adult() && h('button', { class: 'iconbtn del', type: 'button', 'aria-label': x.b.name + ' löschen', onclick: () => act(sb.from('birthdays').delete().eq('id', x.b.id)) }, icon('x'))))
     : h('li', {}, h('p', { class: 'empty', text: 'Noch nichts eingetragen.' }))));
