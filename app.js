@@ -603,17 +603,16 @@ function recipeCard(recipes) {
 /* ---------- Gefriertruhe ---------- */
 let fzSearch = '', fzType = '', fzMeat = '';
 const FZ_UNITS = ['Stk', 'Pkg', 'kg'];
-// Vorauswahl und Sorten; das Muster schlägt beim Eintippen des Namens die Sorte vor. Steht nur die Vorauswahl in der Datenbank, ist die Sorte "andere".
-const FZ_KINDS = {
-  Fleisch: [['Huhn', /huhn|hühner|hendl|hähnchen|chicken/], ['Schwein', /(?<!wild)schwein/], ['Rind', /(?<!\p{L})rind|beef/u], ['Kalb', /kalb/], ['Fisch', /fisch|lachs|forelle|saibling/], ['Reh', /(?<!\p{L})reh/u],
-    ['Fleisch', /fleisch|faschiert|wurst|würst|krainer|leberkäs|leberknödel|speck|schinken/]],
-  Vegetarisch: [['Kartoffelprodukte', /pommes|kroketten|wedges|rösti|kartoffel|erdäpfel/], ['Obst', /ribisel|beeren|zwetschk|apfelspalten|marille(?!nknödel)|kirschen|weichsel|rhabarber/], ['Gemüse', /gemüse|fisolen|erbsen|spinat|brokkoli|karotten|zucchini|kohlsprossen|karfiol/],
-    ['Brot & Gebäck', /(?<!\p{L})brot|brot(?!\p{L})|semmeln?(?!\p{L})|weckerl|baguette|gebäck/u]],
-};
-const FZ_ALL = Object.values(FZ_KINDS).flat();
-const fzGroup = (v) => Object.keys(FZ_KINDS).find((g) => g === v || FZ_KINDS[g].some(([k]) => k === v)) || '';
-// Sorten einer Gruppe in fester Reihenfolge, "andere" (= nur die Gruppe) zuletzt
-const fzKinds = (g) => [...FZ_KINDS[g].map(([k]) => k).filter((k) => k !== g), g];
+// Vorauswahl mit ihren Sorten. Steht nur die Vorauswahl in der Datenbank, ist die Sorte "andere" bzw. gibt es keine.
+const FZ_KINDS = { Brot: [], Fisch: [], Fleisch: ['Huhn', 'Schwein', 'Rind', 'Kalb', 'Reh'], Kartoffelprodukte: [], Vegetarisch: ['Obst', 'Gemüse'] };
+const fzGroup = (v) => Object.keys(FZ_KINDS).find((g) => g === v || FZ_KINDS[g].includes(v)) || '';
+// Vorschlag beim Eintippen des Namens, der erste Treffer zählt
+const FZ_GUESS = [
+  ['Huhn', /huhn|hühner|hendl|hähnchen|chicken/], ['Schwein', /(?<!wild)schwein/], ['Rind', /(?<!\p{L})rind|beef/u], ['Kalb', /kalb/], ['Reh', /(?<!\p{L})reh/u], ['Fisch', /fisch|lachs|forelle|saibling/],
+  ['Fleisch', /fleisch|faschiert|wurst|würst|krainer|leberkäs|leberknödel|speck|schinken/], ['Kartoffelprodukte', /pommes|kroketten|wedges|rösti|kartoffel|erdäpfel/],
+  ['Obst', /ribisel|beeren|zwetschk|apfelspalten|marille(?!nknödel)|kirschen|weichsel|rhabarber/], ['Gemüse', /gemüse|fisolen|erbsen|spinat|brokkoli|karotten|zucchini|kohlsprossen|karfiol/],
+  ['Brot', /(?<!\p{L})brot|brot(?!\p{L})|semmeln?(?!\p{L})|weckerl|baguette|gebäck/u],
+];
 const FZ_SORTS = {
   alt: ['Älteste zuerst', (a, b) => a.added.localeCompare(b.added) || a.id - b.id],
   neu: ['Neueste zuerst', (a, b) => b.added.localeCompare(a.added) || b.id - a.id],
@@ -627,8 +626,8 @@ const FZ_ANIMALS = [
 // Suppe als Zutat zählt nicht als Tierart des Gerichts
 const animalsIn = (text) => { const t = text.toLowerCase().replace(/(rind|hühner)suppe/g, ''); return FZ_ANIMALS.filter(([, re]) => re.test(t)).map(([k]) => k); };
 // Die eingetragene Fleischsorte zählt vor dem Namen
-const isAnimal = (v) => fzGroup(v) === 'Fleisch' && v !== 'Fleisch';
-const fzAnimal = (it) => (isAnimal(it.meat) ? (it.meat === 'Reh' ? 'wild' : it.meat.toLowerCase()) : fzGroup(it.meat) === 'Vegetarisch' ? undefined : animalsIn(it.name)[0]);
+const isAnimal = (v) => v === 'Fisch' || FZ_KINDS.Fleisch.includes(v);
+const fzAnimal = (it) => (isAnimal(it.meat) ? (it.meat === 'Reh' ? 'wild' : it.meat.toLowerCase()) : it.meat && it.meat !== 'Fleisch' ? undefined : animalsIn(it.name)[0]);
 const sameAnimal = (it, kinds) => { const a = fzAnimal(it); return !a || !kinds.length || kinds.includes(a); };
 // Text für die Stichwörter unten: "Gulasch" mit Sorte Reh wird zu "rehgulasch"
 const fzText = (it) => (isAnimal(it.meat) && !animalsIn(it.name).length ? it.meat + it.name : it.name).toLowerCase();
@@ -660,15 +659,15 @@ async function viewTruhe() {
   const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
   const unit = h('select', {}, FZ_UNITS.map((u) => h('option', { value: u, text: u })));
   const date = h('input', { type: 'date', value: ymd(new Date()) });
-  // Zwei Felder: erst Fleisch oder Vegetarisch, dann die passende Sorte
+  // Erst die Vorauswahl, dann bei Fleisch und Vegetarisch die Sorte
   function kindPicker(cur) {
     const group = h('select', {}, h('option', { value: '', text: 'keine' }), Object.keys(FZ_KINDS).map((g) => h('option', { value: g, text: g })));
     const kind = h('select', {});
     const kindLab = lab('Sorte', kind, 'w-meat');
     const set = (v) => {
       const g = fzGroup(v);
-      group.value = g; kindLab.hidden = !g;
-      kind.replaceChildren(...(g ? fzKinds(g) : []).map((k) => h('option', { value: k, text: k === g ? 'andere' : k, selected: k === v })));
+      group.value = g; kindLab.hidden = !FZ_KINDS[g]?.length;
+      kind.replaceChildren(...(g ? [...FZ_KINDS[g], g] : []).map((k) => h('option', { value: k, text: k === g ? 'andere' : k, selected: k === v })));
     };
     group.addEventListener('change', () => set(group.value));
     set(cur || '');
@@ -677,7 +676,7 @@ async function viewTruhe() {
   const meat = kindPicker('');
   let meatChosen = false;
   meat.onchange(() => { meatChosen = true; });
-  name.addEventListener('input', () => { if (!meatChosen) meat.set(FZ_ALL.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''); });
+  name.addEventListener('input', () => { if (!meatChosen) meat.set(FZ_GUESS.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''); });
   const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), meat.labels, lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-qty'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
   form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), meat: meat.value, qty: fzNum(qty.value) || 1, unit: unit.value, added: date.value || ymd(new Date()) })); });
   const search = h('input', { type: 'search', value: fzSearch, placeholder: 'In der Truhe suchen', 'aria-label': 'In der Truhe suchen' });
@@ -757,7 +756,7 @@ async function viewTruhe() {
     fzSearch = search.value; const s = fzSearch.trim().toLowerCase();
     const types = Object.keys(FZ_KINDS).filter((g) => items.some((it) => fzGroup(it.meat) === g));
     if (!types.includes(fzType)) fzType = '';
-    const meats = fzType ? fzKinds(fzType).filter((m) => items.some((it) => it.meat === m)) : [];
+    const meats = fzType ? [...FZ_KINDS[fzType], fzType].filter((m) => items.some((it) => it.meat === m)) : [];
     if (!meats.includes(fzMeat)) fzMeat = '';
     const chip = (text, on, onclick) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text, onclick });
     chips.replaceChildren(...(types.length ? ['', ...types] : []).map((g) => chip(g || 'Alle', g === fzType, () => { fzType = g; fzMeat = ''; fill(); })));
