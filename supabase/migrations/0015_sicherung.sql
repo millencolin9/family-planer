@@ -1,5 +1,5 @@
 -- Tägliche Sicherung auf Google Drive: Zustand, Export und täglicher Aufruf der Edge Function "backup".
--- keep = wie viele Tagessicherungen in Drive bleiben. Die erste Sicherung jedes Monats bleibt zusätzlich immer erhalten.
+-- keep = wie viele Tagessicherungen in Drive bleiben.
 create table if not exists public.backup_state (
   id boolean primary key default true check (id),
   user_id uuid not null references auth.users(id) on delete cascade,
