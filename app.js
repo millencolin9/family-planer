@@ -16,6 +16,7 @@ const ICONS = {
   check: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
   grid: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9 9.5v10M15 9.5v10"/>',
   food: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2.5 1.5-3.5 4.5-3.5 8H17"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5z"/><path d="M4 19a2 2 0 0 1 2-2h13M9 7h6"/>',
   snow: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/>',
   phone: '<path d="M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2 2A15.5 15.5 0 0 1 4.5 5.5a2 2 0 0 1 2-2z"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
@@ -134,10 +135,12 @@ function eventsOn(day) {
 }
 
 /* ---------- Ansichten ---------- */
+// back: true = zurück zum Start, oder [Ziel, Beschriftung] für Unterseiten wie ['essen', 'Essen']
 function chrome(title, back) {
   $('#top').hidden = false; $('#title').textContent = title;
   $('#date').textContent = fmtLong.format(new Date());
-  const b = $('#back'); b.hidden = !back; b.replaceChildren(icon('back'), 'Start');
+  const [to, text] = Array.isArray(back) ? back : ['start', 'Start'];
+  const b = $('#back'); b.hidden = !back; b.href = '#' + to; b.replaceChildren(icon('back'), text);
   const meta = session.user.user_metadata || {};
   $('#me').textContent = (me?.member_id && memberName(me.member_id)) || meta.full_name?.split(' ')[0] || session.user.email;
 }
@@ -234,11 +237,9 @@ async function viewStart() {
 function allTiles(openCount, soonCount) {
   const t = [
     { key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal' },
-    { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
     { key: 'todo', label: 'To-do', route: 'todo', ic: 'check', badge: openCount || null },
     { key: 'stundenplan', label: 'Stundenplan', route: 'stundenplan', ic: 'grid' },
     { key: 'essen', label: 'Essen', route: 'essen', ic: 'food' },
-    adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
     { key: 'nummern', label: 'Nummern', route: 'nummern', ic: 'phone' },
     { key: 'aemtchen', label: 'Ämtchen', route: 'aemtchen', ic: 'star' },
     { key: 'geburtstage', label: 'Geburtstage', route: 'geburtstage', ic: 'cake', badge: soonCount || null },
@@ -251,10 +252,20 @@ function allTiles(openCount, soonCount) {
   ].filter(Boolean);
   return t;
 }
-function orderedTiles(openCount, soonCount) {
-  const t = allTiles(openCount, soonCount), order = prefs.tiles?.order || [], hidden = prefs.tiles?.hidden || [];
+// Unterkacheln der Seite Essen
+function essenTiles() {
+  return [
+    { key: 'plan', cls: 'essen', label: 'Essensplan', route: 'essensplan', ic: 'food' },
+    { key: 'rezepte', label: 'Rezepte', route: 'rezepte', ic: 'book' },
+    adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
+    { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
+  ].filter(Boolean);
+}
+// Reihenfolge, Namen und Ausblenden je Person: prefs.tiles für den Start, prefs.essenTiles für Essen
+function orderedTiles(openCount, soonCount, pref = 'tiles') {
+  const t = pref === 'tiles' ? allTiles(openCount, soonCount) : essenTiles(), order = prefs[pref]?.order || [], hidden = prefs[pref]?.hidden || [];
   const pos = (k) => { const i = order.indexOf(k); return i < 0 ? 1000 + t.findIndex((x) => x.key === k) : i; };
-  const names = prefs.tiles?.names || {};
+  const names = prefs[pref]?.names || {};
   return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, orig: x.label, label: names[x.key] || x.label, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
 }
 
@@ -407,7 +418,7 @@ async function pushCard() {
 
 async function viewVerwaltung() {
   chrome(adult() ? 'Familienverwaltung' : 'Einstellungen', true);
-  const cards = [themeCard(), await googleCard(), await pushCard(), tilesCard()];
+  const cards = [themeCard(), await googleCard(), await pushCard(), tilesCard(), tilesCard('essenTiles')];
   if (admin()) cards.push(await familyCard(), weatherCard(), await haCard(), await backupCard());
   if (adult()) cards.push(linksCard());
   main.replaceChildren(h('div', { class: 'cols' }, cards));
@@ -421,9 +432,9 @@ function themeCard() {
   return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Darstellung' }), h('p', { class: 'sub', text: 'Gilt nur für dieses Gerät' })), chips,
     h('p', { class: 'note', text: 'Automatisch folgt der Einstellung deines Geräts.' }));
 }
-function tilesCard() {
-  const list = orderedTiles(0), hidden = new Set(prefs.tiles?.hidden || []), names = { ...(prefs.tiles?.names || {}) };
-  const persist = (order) => setPref('tiles', { order, hidden: [...hidden], names }).then(render);
+function tilesCard(pref = 'tiles') {
+  const list = orderedTiles(0, 0, pref), hidden = new Set(prefs[pref]?.hidden || []), names = { ...(prefs[pref]?.names || {}) };
+  const persist = (order) => setPref(pref, { order, hidden: [...hidden], names }).then(render);
   const rename = (t, li) => {
     const inp = h('input', { type: 'text', maxlength: 30, value: t.label, 'aria-label': 'Neuer Name für ' + t.label });
     const done = (ok) => {
@@ -444,7 +455,8 @@ function tilesCard() {
       t.key === 'verwaltung' ? h('span', { class: 'iconbtn' }) : h('button', { class: 'iconbtn', type: 'button', 'aria-label': t.label + (t.hidden ? ' einblenden' : ' ausblenden'), onclick: () => { hidden.has(t.key) ? hidden.delete(t.key) : hidden.add(t.key); persist(list.map((x) => x.key)); } }, icon(t.hidden ? 'eyeoff' : 'eye')));
     return li;
   }));
-  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Ansicht ändern' }), h('p', { class: 'sub', text: 'Kacheln umbenennen, anordnen und ausblenden, nur für dich' })), ul);
+  const [title, sub] = pref === 'tiles' ? ['Ansicht ändern', 'Kacheln umbenennen, anordnen und ausblenden, nur für dich'] : ['Kacheln unter Essen', 'Umbenennen, anordnen und ausblenden, nur für dich'];
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: title }), h('p', { class: 'sub', text: sub })), ul);
 }
 const ROLES = { admin: 'Admin', eltern: 'Eltern', kind: 'Kind' };
 async function familyCard() {
@@ -541,10 +553,19 @@ async function viewTodo() {
 let mealWeek = 0;
 async function viewEssen() {
   chrome('Essen', true);
+  const meal = await q(sb.from('meals').select('text').eq('day', ymd(new Date())).maybeSingle());
+  const tiles = orderedTiles(0, 0, 'essenTiles').filter((t) => !t.hidden);
+  main.replaceChildren(h('div', { class: 'stack' },
+    tiles.length ? h('ul', { class: 'tiles' }, tiles.map(tile)) : h('p', { class: 'empty', text: 'Alle Kacheln sind ausgeblendet. Einblenden kannst du sie in der Verwaltung unter "Kacheln unter Essen".' }),
+    h('section', { class: 'card' }, h('p', { class: 'sub' }, icon('food'), ' Heute: ', h('strong', { text: meal?.text || 'noch offen' })))));
+}
+const TO_ESSEN = ['essen', 'Essen'];
+async function viewEssensplan() {
+  chrome('Essensplan', TO_ESSEN);
   const mon = addDays(mondayOf(new Date()), mealWeek * 7);
   const [rows, recipes] = await Promise.all([
     q(sb.from('meals').select('*').gte('day', ymd(mon)).lte('day', ymd(addDays(mon, 6)))),
-    q(sb.from('recipes').select('*').order('name'))]);
+    q(sb.from('recipes').select('id,name').order('name'))]);
   const recipeFor = (text) => recipes.find((x) => x.name.toLowerCase() === text.trim().toLowerCase());
   const M = Object.fromEntries(rows.map((r) => [r.day, r.text]));
   const todayKey = ymd(new Date());
@@ -558,14 +579,19 @@ async function viewEssen() {
       recipeFor(t) && h('button', { class: 'iconbtn', type: 'button', title: 'Rezept ansehen', 'aria-label': 'Rezept ansehen: ' + t, onclick: () => showRecipe(recipeFor(t).id) }, icon('food')), link));
   }));
   const nav = (n) => () => { mealWeek += n; render(); };
-  main.replaceChildren(h('div', { class: 'cols' }, h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Essensplan' }), h('p', { class: 'sub', text: adult() ? 'Gemeinsam für alle' : 'Nur ansehen' })),
+  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Essensplan' }), h('p', { class: 'sub', text: adult() ? 'Gemeinsam für alle' : 'Nur ansehen' })),
     h('div', { class: 'weekbar' },
       h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Vorige Woche', onclick: nav(-1) }, icon('back')),
       h('strong', { text: `KW ${isoWeek(mon)} · ${fmtShort.format(mon)} bis ${fmtShort.format(addDays(mon, 6))}` }),
       h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Nächste Woche', onclick: nav(1) }, icon('next')),
       mealWeek ? h('button', { class: 'btn quiet small', type: 'button', text: 'Diese Woche', onclick: () => { mealWeek = 0; render(); } }) : null),
     list, h('p', { class: 'note', text: 'Das Kalender-Symbol öffnet Google Kalender mit einem fertigen Ganztags-Termin.' }),
-    h('datalist', { id: 'rezeptnamen' }, recipes.map((x) => h('option', { value: x.name })))), recipeCard(recipes)));
+    h('datalist', { id: 'rezeptnamen' }, recipes.map((x) => h('option', { value: x.name })))));
+}
+async function viewRezepte() {
+  chrome('Rezepte', TO_ESSEN);
+  const recipes = await q(sb.from('recipes').select('*').order('name'));
+  main.replaceChildren(recipeCard(recipes));
   if (rcJump) { rcJump = false; $('.recipe.open')?.scrollIntoView({ block: 'start' }); }
 }
 
@@ -575,7 +601,7 @@ let rcSearch = '', rcCat = '', rcOpen = null, rcJump = false;
 const rcLines = (text) => text.split('\n').map((x) => x.trim()).filter(Boolean);
 function showRecipe(id) {
   rcOpen = id; rcSearch = ''; rcCat = ''; rcJump = true;
-  if (location.hash === '#essen') render(); else location.hash = '#essen';
+  if (location.hash === '#rezepte') render(); else location.hash = '#rezepte';
 }
 function recipeForm(rec, okText, onSave, onCancel) {
   const name = h('input', { type: 'text', maxlength: 80, required: true, value: rec?.name, placeholder: 'z. B. Omas Apfelstrudel' });
@@ -697,7 +723,7 @@ const fzQty = (n) => (Math.round(Number(n) * 10) / 10).toLocaleString('de-AT');
 // Eingabe auf eine Nachkommastelle, höchstens 999; leer, ungültig oder negativ ergibt 0
 const fzNum = (v) => Math.min(999, Math.max(0, Math.round(Number(String(v).replace(',', '.')) * 10) / 10 || 0));
 async function viewTruhe() {
-  chrome('Gefriertruhe', true);
+  chrome('Gefriertruhe', TO_ESSEN);
   const today = ymd(new Date());
   const [items, planned, recipes] = await Promise.all([
     q(sb.from('freezer').select('*').order('added').order('id')),
@@ -1635,7 +1661,7 @@ async function render() {
     if (!session) return viewLogin(loginError);
     setStatus('');
     await loadBase();
-    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
