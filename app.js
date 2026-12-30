@@ -259,7 +259,7 @@ function essenTiles() {
     { key: 'plan', cls: 'essen', label: 'Essensplan', route: 'essensplan', ic: 'food' },
     { key: 'rezepte', label: 'Rezepte', route: 'rezepte', ic: 'book' },
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
-    adult() ? { key: 'vorrat', label: 'Konserven', route: 'vorrat', ic: 'can' } : null,
+    adult() ? { key: 'vorrat', label: 'Vorräte', route: 'vorrat', ic: 'can' } : null,
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
   ].filter(Boolean);
 }
@@ -716,7 +716,7 @@ const VR_GUESS = [
 const STORES = {
   truhe: { title: 'Gefriertruhe', kinds: FZ_KINDS, guess: FZ_GUESS, units: FZ_UNITS, search: 'In der Truhe suchen', date: 'Eingefroren', dateWord: 'eingefroren', ideas: true,
     empty: 'Die Truhe ist leer. Trage oben ein, was du einfrierst.', placeholder: 'z. B. Bolognese' },
-  vorrat: { title: 'Konserven', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Glas', 'Pkg', 'kg'], longUnits: true, search: 'In den Konserven suchen', date: '', dateWord: '', ideas: false,
+  vorrat: { title: 'Vorräte', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Glas', 'Pkg', 'kg'], longUnits: true, search: 'In den Vorräten suchen', date: '', dateWord: '', ideas: false,
     empty: 'Noch nichts eingetragen. Trage oben ein, was im Vorrat steht.', placeholder: 'z. B. Spaghetti' },
 };
 const isAnimal = (v) => v === 'Fisch' || FZ_KINDS.Fleisch.includes(v);
