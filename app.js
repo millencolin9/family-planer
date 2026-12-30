@@ -17,6 +17,7 @@ const ICONS = {
   grid: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9 9.5v10M15 9.5v10"/>',
   food: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2.5 1.5-3.5 4.5-3.5 8H17"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2V5z"/><path d="M4 19a2 2 0 0 1 2-2h13M9 7h6"/>',
+  can: '<ellipse cx="12" cy="5.5" rx="6" ry="2.5"/><path d="M6 5.5v13c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-13M6 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/>',
   snow: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/>',
   phone: '<path d="M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2 2A15.5 15.5 0 0 1 4.5 5.5a2 2 0 0 1 2-2z"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
@@ -258,6 +259,7 @@ function essenTiles() {
     { key: 'plan', cls: 'essen', label: 'Essensplan', route: 'essensplan', ic: 'food' },
     { key: 'rezepte', label: 'Rezepte', route: 'rezepte', ic: 'book' },
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
+    adult() ? { key: 'vorrat', label: 'Konserven', route: 'vorrat', ic: 'can' } : null,
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
   ].filter(Boolean);
 }
@@ -675,11 +677,13 @@ function recipeCard(recipes) {
 }
 
 /* ---------- Gefriertruhe ---------- */
-let fzSearch = '', fzType = '', fzMeat = '';
+// Such- und Filterzustand je Liste
+const fzState = { truhe: { search: '', type: '', meat: '' }, vorrat: { search: '', type: '', meat: '' } };
 const FZ_UNITS = ['Stk', 'Pkg', 'kg'];
 // Vorauswahl mit ihren Sorten. Steht nur die Vorauswahl in der Datenbank, ist die Sorte "andere" bzw. gibt es keine.
 const FZ_KINDS = { Brot: [], Fisch: [], Fleisch: ['Huhn', 'Schwein', 'Rind', 'Kalb', 'Reh'], Kartoffelprodukte: [], Vegetarisch: ['Obst', 'Gemüse'] };
-const fzGroup = (v) => Object.keys(FZ_KINDS).find((g) => g === v || FZ_KINDS[g].includes(v)) || '';
+const unitText = (n, u) => (u === 'Dose' && Number(n) !== 1 ? 'Dosen' : u);
+const fzGroup = (v, K = FZ_KINDS) => Object.keys(K).find((g) => g === v || K[g].includes(v)) || '';
 // Vorschlag beim Eintippen des Namens, der erste Treffer zählt
 const FZ_GUESS = [
   ['Huhn', /huhn|hühner|hendl|hähnchen|chicken/], ['Schwein', /(?<!wild)schwein/], ['Rind', /(?<!\p{L})rind|beef/u], ['Kalb', /kalb/], ['Reh', /(?<!\p{L})reh/u], ['Fisch', /fisch|lachs|forelle|saibling/],
@@ -700,6 +704,19 @@ const FZ_ANIMALS = [
 // Suppe als Zutat zählt nicht als Tierart des Gerichts
 const animalsIn = (text) => { const t = text.toLowerCase().replace(/(rind|hühner)suppe/g, ''); return FZ_ANIMALS.filter(([, re]) => re.test(t)).map(([k]) => k); };
 // Die eingetragene Fleischsorte zählt vor dem Namen
+// Konserven: dieselbe Liste wie die Truhe, eigene Vorauswahl und Einheiten
+const VR_KINDS = { Nudeln: [], Reis: [], Polenta: [], Konserven: ['Obst', 'Bohnen', 'Mais', 'Fertigessen'] };
+const VR_GUESS = [
+  ['Polenta', /polenta|maisgrieß/], ['Nudeln', /nudel|spaghetti|penne|fusilli|makkaroni|maccheroni|spiralen|hörnchen|farfalle|tagliatelle|lasagne|spätzle/],
+  ['Reis', /(^|[^\p{L}])reis|reis($|[^\p{L}])|basmati|risotto/u], ['Fertigessen', /suppe|gulasch|ravioli|eintopf|chili|fertig|sugo|sauce|soße/],
+  ['Bohnen', /bohnen|kidney|kichererbsen|linsen/], ['Mais', /mais/], ['Obst', /pfirsich|ananas|mandarin|birne|kompott|obst|marille|kirsch|fruchtcocktail/],
+];
+const STORES = {
+  truhe: { title: 'Gefriertruhe', kinds: FZ_KINDS, guess: FZ_GUESS, units: FZ_UNITS, search: 'In der Truhe suchen', date: 'Eingefroren', dateWord: 'eingefroren', ideas: true,
+    empty: 'Die Truhe ist leer. Trage oben ein, was du einfrierst.', placeholder: 'z. B. Bolognese' },
+  vorrat: { title: 'Konserven', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Pkg', 'kg'], search: 'In den Konserven suchen', date: '', dateWord: '', ideas: false,
+    empty: 'Noch nichts eingetragen. Trage oben ein, was im Vorrat steht.', placeholder: 'z. B. Spaghetti' },
+};
 const isAnimal = (v) => v === 'Fisch' || FZ_KINDS.Fleisch.includes(v);
 const fzAnimal = (it) => (isAnimal(it.meat) ? (it.meat === 'Reh' ? 'wild' : it.meat.toLowerCase()) : it.meat && it.meat !== 'Fleisch' ? undefined : animalsIn(it.name)[0]);
 const sameAnimal = (it, kinds) => { const a = fzAnimal(it); return !a || !kinds.length || kinds.includes(a); };
@@ -722,26 +739,27 @@ const FZ_DISHES = [
 const fzQty = (n) => (Math.round(Number(n) * 10) / 10).toLocaleString('de-AT');
 // Eingabe auf eine Nachkommastelle, höchstens 999; leer, ungültig oder negativ ergibt 0
 const fzNum = (v) => Math.min(999, Math.max(0, Math.round(Number(String(v).replace(',', '.')) * 10) / 10 || 0));
-async function viewTruhe() {
-  chrome('Gefriertruhe', TO_ESSEN);
+async function viewTruhe(store = 'truhe') {
+  const cfg = STORES[store], K = cfg.kinds, st = fzState[store], grp = (v) => fzGroup(v, K), U = cfg.units;
+  chrome(cfg.title, TO_ESSEN);
   const today = ymd(new Date());
   const [items, planned, recipes] = await Promise.all([
-    q(sb.from('freezer').select('*').order('added').order('id')),
+    q(sb.from('freezer').select('*').eq('store', store).order('added').order('id')),
     q(sb.from('meals').select('text').eq('day', today).maybeSingle()),
     q(sb.from('recipes').select('id,name,ingredients').order('name'))]);
-  const name = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. Bolognese' });
+  const name = h('input', { type: 'text', maxlength: 80, required: true, placeholder: cfg.placeholder });
   const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
-  const unit = h('select', {}, FZ_UNITS.map((u) => h('option', { value: u, text: u })));
+  const unit = h('select', {}, U.map((u) => h('option', { value: u, text: u })));
   const date = h('input', { type: 'date', value: ymd(new Date()) });
   // Erst die Vorauswahl, dann bei Fleisch und Vegetarisch die Sorte
   function kindPicker(cur) {
-    const group = h('select', {}, h('option', { value: '', text: 'keine' }), Object.keys(FZ_KINDS).map((g) => h('option', { value: g, text: g })));
+    const group = h('select', {}, h('option', { value: '', text: 'keine' }), Object.keys(K).map((g) => h('option', { value: g, text: g })));
     const kind = h('select', {});
     const kindLab = lab('Sorte', kind, 'w-meat');
     const set = (v) => {
-      const g = fzGroup(v);
-      group.value = g; kindLab.hidden = !FZ_KINDS[g]?.length;
-      kind.replaceChildren(...(g ? [...FZ_KINDS[g], g] : []).map((k) => h('option', { value: k, text: k === g ? 'andere' : k, selected: k === v })));
+      const g = grp(v);
+      group.value = g; kindLab.hidden = !K[g]?.length;
+      kind.replaceChildren(...(g ? [...K[g], g] : []).map((k) => h('option', { value: k, text: k === g ? 'andere' : k, selected: k === v })));
     };
     group.addEventListener('change', () => set(group.value));
     set(cur || '');
@@ -750,14 +768,14 @@ async function viewTruhe() {
   const meat = kindPicker('');
   let meatChosen = false;
   meat.onchange(() => { meatChosen = true; });
-  name.addEventListener('input', () => { if (!meatChosen) meat.set(FZ_GUESS.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''); });
-  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), meat.labels, lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-qty'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
-  form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), meat: meat.value, qty: fzNum(qty.value) || 1, unit: unit.value, added: date.value || ymd(new Date()) })); });
-  const search = h('input', { type: 'search', value: fzSearch, placeholder: 'In der Truhe suchen', 'aria-label': 'In der Truhe suchen' });
+  name.addEventListener('input', () => { if (!meatChosen) meat.set(cfg.guess.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''); });
+  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), meat.labels, lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-unit'), cfg.date && lab(cfg.date, date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+  form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ store, name: name.value.trim(), meat: meat.value, qty: fzNum(qty.value) || 1, unit: unit.value, added: date.value || ymd(new Date()) })); });
+  const search = h('input', { type: 'search', value: st.search, placeholder: cfg.search, 'aria-label': cfg.search });
   let sort = 'alt';
-  try { const v = localStorage.getItem('fp-truhe-sort'); if (Object.hasOwn(FZ_SORTS, v)) sort = v; } catch {}
+  try { const v = localStorage.getItem(`fp-${store}-sort`); if (Object.hasOwn(FZ_SORTS, v)) sort = v; } catch {}
   const order = h('select', { 'aria-label': 'Sortieren' }, Object.entries(FZ_SORTS).map(([k, [text]]) => h('option', { value: k, text, selected: k === sort })));
-  order.addEventListener('change', () => { sort = order.value; try { localStorage.setItem('fp-truhe-sort', sort); } catch {} fill(); });
+  order.addEventListener('change', () => { sort = order.value; try { localStorage.setItem(`fp-${store}-sort`, sort); } catch {} fill(); });
   const chips = h('div', { class: 'chips' });
   const kinds = h('div', { class: 'chips' });
   const ul = h('ul', { class: 'list' });
@@ -779,9 +797,9 @@ async function viewTruhe() {
     const n = h('input', { type: 'text', maxlength: 80, required: true, value: it.name });
     const k = kindPicker(it.meat);
     const m = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', required: true, value: Number(it.qty), inputmode: 'decimal' });
-    const u = h('select', {}, FZ_UNITS.map((x) => h('option', { value: x, text: x, selected: x === (it.unit || 'Stk') })));
+    const u = h('select', {}, U.map((x) => h('option', { value: x, text: x, selected: x === (it.unit || U[0]) })));
     const d = h('input', { type: 'date', required: true, value: it.added });
-    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), ...k.labels, lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-qty'), lab('Eingefroren', d, 'w-date')], 'Speichern', async () => {
+    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), ...k.labels, lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-unit'), cfg.date && lab(cfg.date, d, 'w-date')].filter(Boolean), 'Speichern', async () => {
       const name = n.value.trim(); if (!name) { toast('Bitte einen Namen eintragen.'); return; }
       await act(sb.from('freezer').update({ name, meat: k.value, qty: fzNum(m.value) || 0.1, unit: u.value, added: d.value }).eq('id', it.id), 'Gespeichert.');
     });
@@ -827,33 +845,33 @@ async function viewTruhe() {
       h('button', { class: 'btn quiet small', type: 'button', text: 'Heute essen', onclick: () => eatToday(dish, it, li) })); return li; }))] : []));
   }
   function fill() {
-    fzSearch = search.value; const s = fzSearch.trim().toLowerCase();
-    const types = Object.keys(FZ_KINDS).filter((g) => items.some((it) => fzGroup(it.meat) === g));
-    if (!types.includes(fzType)) fzType = '';
-    const meats = fzType ? [...FZ_KINDS[fzType], fzType].filter((m) => items.some((it) => it.meat === m)) : [];
-    if (!meats.includes(fzMeat)) fzMeat = '';
+    st.search = search.value; const s = st.search.trim().toLowerCase();
+    const types = Object.keys(K).filter((g) => items.some((it) => grp(it.meat) === g));
+    if (!types.includes(st.type)) st.type = '';
+    const meats = st.type ? [...K[st.type], st.type].filter((m) => items.some((it) => it.meat === m)) : [];
+    if (!meats.includes(st.meat)) st.meat = '';
     const chip = (text, on, onclick) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text, onclick });
-    chips.replaceChildren(...(types.length ? ['', ...types] : []).map((g) => chip(g || 'Alle', g === fzType, () => { fzType = g; fzMeat = ''; fill(); })));
+    chips.replaceChildren(...(types.length ? ['', ...types] : []).map((g) => chip(g || 'Alle', g === st.type, () => { st.type = g; st.meat = ''; fill(); })));
     kinds.hidden = meats.length < 2;
-    kinds.replaceChildren(...['', ...meats].map((m) => chip(m ? (m === fzType ? 'andere' : m) : 'Alle Sorten', m === fzMeat, () => { fzMeat = m; fill(); })));
-    const vis = items.filter((it) => (!fzType || fzGroup(it.meat) === fzType) && (!fzMeat || it.meat === fzMeat) && (!s || `${it.name} ${it.meat || ''} ${fzGroup(it.meat)}`.toLowerCase().includes(s)));
+    kinds.replaceChildren(...['', ...meats].map((m) => chip(m ? (m === st.type ? 'andere' : m) : 'Alle Sorten', m === st.meat, () => { st.meat = m; fill(); })));
+    const vis = items.filter((it) => (!st.type || grp(it.meat) === st.type) && (!st.meat || it.meat === st.meat) && (!s || `${it.name} ${it.meat || ''} ${grp(it.meat)}`.toLowerCase().includes(s)));
     ul.replaceChildren(...(vis.length ? [...vis].sort(FZ_SORTS[sort][1]).map((it) => {
       const m = months(it);
-      const meta = [it.meat, it.place, 'eingefroren ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
+      const meta = [it.meat, it.place, cfg.dateWord && cfg.dateWord + ' ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
       const li = h('li', { class: 'fz' }, h('div', { class: 'grow-txt' }, h('strong', { text: it.name }), h('span', { class: 'meta', text: meta })),
-        h('span', { class: 'chip' + (m >= 6 ? ' warn' : ''), text: m < 1 ? 'frisch' : m + ' Mon.' }),
+        cfg.ideas && h('span', { class: 'chip' + (m >= 6 ? ' warn' : ''), text: m < 1 ? 'frisch' : m + ' Mon.' }),
         h('div', { class: 'stepper' },
           h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => adjust(it, -step(it)) }, icon('minus')),
-          h('output', { text: `${fzQty(it.qty)} ${it.unit || 'Stk'}` }),
+          h('output', { text: `${fzQty(it.qty)} ${unitText(it.qty, it.unit || U[0])}` }),
           h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => adjust(it, step(it)) }, icon('plus'))),
         h('button', { class: 'iconbtn', type: 'button', 'aria-label': it.name + ' bearbeiten', onclick: () => edit(it, li) }, icon('edit')),
         h('button', { class: 'iconbtn del', type: 'button', 'aria-label': it.name + ' ganz entfernen', onclick: () => act(sb.from('freezer').delete().eq('id', it.id)) }, icon('x')));
       return li;
-    }) : [h('li', {}, h('p', { class: 'empty', text: items.length ? 'Nichts gefunden.' : 'Die Truhe ist leer. Trage oben ein, was du einfrierst.' }))]));
-    suggest(vis);
+    }) : [h('li', {}, h('p', { class: 'empty', text: items.length ? 'Nichts gefunden.' : cfg.empty }))]));
+    if (cfg.ideas) suggest(vis);
   }
   search.addEventListener('input', fill); fill();
-  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Gefriertruhe' }), h('p', { class: 'sub', text: items.length ? `${items.length} ${items.length === 1 ? 'Eintrag' : 'Einträge'}` : '' })),
+  main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: cfg.title }), h('p', { class: 'sub', text: items.length ? `${items.length} ${items.length === 1 ? 'Eintrag' : 'Einträge'}` : '' })),
     form, h('div', { class: 'fz-tools' }, search, order), chips, kinds, ul, ideas));
 }
 
@@ -1661,7 +1679,7 @@ async function render() {
     if (!session) return viewLogin(loginError);
     setStatus('');
     await loadBase();
-    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? viewTruhe : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
