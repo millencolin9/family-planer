@@ -1023,6 +1023,21 @@ function bdRow({ b, o }, extra) {
     h('div', { class: 'grow-txt' }, h('strong', { text: b.name }), h('span', { class: 'meta', text: [what, fmtShort.format(o.date), b.note].filter(Boolean).join(' · ') })),
     h('span', { class: 'chip' + (o.inDays <= 7 ? ' warn' : ''), text: when }), extra || null);
 }
+// Nur der Name lässt sich ausbessern; bei falschem Datum löschen und neu eintragen
+function renameBirthday(b, li) {
+  const old = [...li.childNodes];
+  const inp = h('input', { type: 'text', maxlength: 60, required: true, 'aria-label': 'Name', value: b.name });
+  const form = h('form', { class: 'row grow-txt' }, lab('Name', inp, 'grow'),
+    h('button', { class: 'btn small', type: 'submit', text: 'Speichern' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Abbrechen', onclick: () => li.replaceChildren(...old) }));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = inp.value.trim();
+    if (!v) return;
+    if (v === b.name) return li.replaceChildren(...old);
+    act(sb.from('birthdays').update({ name: v }).eq('id', b.id), 'Name gespeichert.');
+  });
+  li.replaceChildren(form); inp.focus();
+}
 async function viewGeburtstage() {
   chrome('Geburtstage', true);
   const list = upcoming(await loadBirthdays());
@@ -1041,10 +1056,13 @@ async function viewGeburtstage() {
     act(sb.from('birthdays').insert({ name: name.value.trim(), day: day.value, kind: kind.value, year_known: yk.checked, note: note.value.trim() }));
   });
   card.append(form);
-  if (!adult()) card.append(h('p', { class: 'note', text: 'Etwas falsch eingetragen? Löschen können nur Mama und Papa.' }));
-  card.append(h('ul', { class: 'list' }, list.length ? list.map((x) => bdRow(x,
-    adult() && h('button', { class: 'iconbtn del', type: 'button', 'aria-label': x.b.name + ' löschen', onclick: () => act(sb.from('birthdays').delete().eq('id', x.b.id)) }, icon('x'))))
-    : h('li', {}, h('p', { class: 'empty', text: 'Noch nichts eingetragen.' }))));
+  if (!adult()) card.append(h('p', { class: 'note', text: 'Etwas falsch eingetragen? Ausbessern und löschen können nur Mama und Papa.' }));
+  card.append(h('ul', { class: 'list' }, list.length ? list.map((x) => {
+    const li = bdRow(x, adult() && [
+      h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Namen von ' + x.b.name + ' ausbessern', onclick: () => renameBirthday(x.b, li) }, icon('edit')),
+      h('button', { class: 'iconbtn del', type: 'button', 'aria-label': x.b.name + ' löschen', onclick: () => act(sb.from('birthdays').delete().eq('id', x.b.id)) }, icon('x'))]);
+    return li;
+  }) : h('li', {}, h('p', { class: 'empty', text: 'Noch nichts eingetragen.' }))));
   main.replaceChildren(card);
 }
 
