@@ -195,6 +195,7 @@ body.setup form { display: flex; flex-direction: column; gap: 12px; }
 .t-stundenplan { --tc: var(--c-stundenplan); --tcs: var(--cs-stundenplan); }
 .t-essen { --tc: var(--c-essen); --tcs: var(--cs-essen); }
 .t-haushalt { --tc: var(--c-haushalt); --tcs: var(--cs-haushalt); }
+.t-rezepte { --tc: var(--c-stundenplan); --tcs: var(--cs-stundenplan); }
 .t-nummern { --tc: var(--c-nummern); --tcs: var(--cs-nummern); }
 .t-ki { --tc: var(--c-ki); --tcs: var(--cs-ki); }
 .t-wetter { --tc: var(--c-wetter); --tcs: var(--cs-wetter); }
