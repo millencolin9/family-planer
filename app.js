@@ -1042,7 +1042,7 @@ async function viewGeburtstage() {
   chrome('Geburtstage', true);
   const list = upcoming(await loadBirthdays());
   const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Geburtstage und Jahrestage' }), h('p', { class: 'sub', text: 'Die nächsten zuerst. Auf der Startseite erscheinen sie 14 Tage vorher, die Push-Nachricht kommt nur am Tag selbst.' })));
-  const name = h('input', { type: 'text', maxlength: 60, required: true, placeholder: 'z. B. Oma Hilde' });
+  const name = h('input', { type: 'text', maxlength: 60, required: true, placeholder: 'z. B. Vorname Nachname' });
   const day = h('input', { type: 'date', required: true });
   const kind = h('select', {}, h('option', { value: 'Geburtstag', text: 'Geburtstag' }), h('option', { value: 'Jahrestag', text: 'Jahrestag' }));
   const yk = h('input', { type: 'checkbox' }); yk.checked = true;
