@@ -259,7 +259,7 @@ function essenTiles() {
     { key: 'plan', cls: 'essen', label: 'Essensplan', route: 'essensplan', ic: 'food' },
     { key: 'rezepte', label: 'Rezepte', route: 'rezepte', ic: 'book' },
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
-    adult() ? { key: 'vorrat', label: 'Konserven', route: 'vorrat', ic: 'can' } : null,
+    adult() ? { key: 'vorrat', label: 'Vorräte', route: 'vorrat', ic: 'can' } : null,
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
   ].filter(Boolean);
 }
@@ -682,7 +682,9 @@ const fzState = { truhe: { search: '', type: '', meat: '' }, vorrat: { search: '
 const FZ_UNITS = ['Stk', 'Pkg', 'kg'];
 // Vorauswahl mit ihren Sorten. Steht nur die Vorauswahl in der Datenbank, ist die Sorte "andere" bzw. gibt es keine.
 const FZ_KINDS = { Brot: [], Fisch: [], Fleisch: ['Huhn', 'Schwein', 'Rind', 'Kalb', 'Reh'], Kartoffelprodukte: [], Vegetarisch: ['Obst', 'Gemüse'] };
-const unitText = (n, u) => (u === 'Dose' && Number(n) !== 1 ? 'Dosen' : u);
+// Einheiten ausgeschrieben, z. B. "1 Glas", "3 Gläser"; Pkg heißt bei den Konserven "Packung"
+const UNIT_WORDS = { Dose: ['Dose', 'Dosen'], Glas: ['Glas', 'Gläser'], Pkg: ['Packung', 'Packungen'] };
+const unitText = (n, u, long) => (UNIT_WORDS[u] && (long || u !== 'Pkg') ? UNIT_WORDS[u][Number(n) === 1 ? 0 : 1] : u);
 const fzGroup = (v, K = FZ_KINDS) => Object.keys(K).find((g) => g === v || K[g].includes(v)) || '';
 // Vorschlag beim Eintippen des Namens, der erste Treffer zählt
 const FZ_GUESS = [
@@ -705,16 +707,16 @@ const FZ_ANIMALS = [
 const animalsIn = (text) => { const t = text.toLowerCase().replace(/(rind|hühner)suppe/g, ''); return FZ_ANIMALS.filter(([, re]) => re.test(t)).map(([k]) => k); };
 // Die eingetragene Fleischsorte zählt vor dem Namen
 // Konserven: dieselbe Liste wie die Truhe, eigene Vorauswahl und Einheiten
-const VR_KINDS = { Nudeln: [], Reis: [], Polenta: [], Konserven: ['Obst', 'Bohnen', 'Mais', 'Fertigessen'] };
+const VR_KINDS = { Nudeln: [], Reis: [], Polenta: [], Konserven: ['Obst', 'Bohnen', 'Mais', 'Tomaten', 'Fertigessen'] };
 const VR_GUESS = [
   ['Polenta', /polenta|maisgrieß/], ['Nudeln', /nudel|spaghetti|penne|fusilli|makkaroni|maccheroni|spiralen|hörnchen|farfalle|tagliatelle|lasagne|spätzle/],
-  ['Reis', /(^|[^\p{L}])reis|reis($|[^\p{L}])|basmati|risotto/u], ['Fertigessen', /suppe|gulasch|ravioli|eintopf|chili|fertig|sugo|sauce|soße/],
+  ['Reis', /(^|[^\p{L}])reis|reis($|[^\p{L}])|basmati|risotto/u], ['Tomaten', /tomat|paradeis|passata|pelati|polpa/], ['Fertigessen', /suppe|gulasch|ravioli|eintopf|chili|fertig|sugo|sauce|soße/],
   ['Bohnen', /bohnen|kidney|kichererbsen|linsen/], ['Mais', /mais/], ['Obst', /pfirsich|ananas|mandarin|birne|kompott|obst|marille|kirsch|fruchtcocktail/],
 ];
 const STORES = {
   truhe: { title: 'Gefriertruhe', kinds: FZ_KINDS, guess: FZ_GUESS, units: FZ_UNITS, search: 'In der Truhe suchen', date: 'Eingefroren', dateWord: 'eingefroren', ideas: true,
     empty: 'Die Truhe ist leer. Trage oben ein, was du einfrierst.', placeholder: 'z. B. Bolognese' },
-  vorrat: { title: 'Konserven', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Pkg', 'kg'], search: 'In den Konserven suchen', date: '', dateWord: '', ideas: false,
+  vorrat: { title: 'Vorräte', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Glas', 'Pkg', 'kg'], longUnits: true, search: 'In den Vorräten suchen', date: '', dateWord: '', ideas: false,
     empty: 'Noch nichts eingetragen. Trage oben ein, was im Vorrat steht.', placeholder: 'z. B. Spaghetti' },
 };
 const isAnimal = (v) => v === 'Fisch' || FZ_KINDS.Fleisch.includes(v);
@@ -749,7 +751,7 @@ async function viewTruhe(store = 'truhe') {
     q(sb.from('recipes').select('id,name,ingredients').order('name'))]);
   const name = h('input', { type: 'text', maxlength: 80, required: true, placeholder: cfg.placeholder });
   const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
-  const unit = h('select', {}, U.map((u) => h('option', { value: u, text: u })));
+  const unit = h('select', {}, U.map((u) => h('option', { value: u, text: unitText(1, u, cfg.longUnits) })));
   const date = h('input', { type: 'date', value: ymd(new Date()) });
   // Erst die Vorauswahl, dann bei Fleisch und Vegetarisch die Sorte
   function kindPicker(cur) {
@@ -797,7 +799,7 @@ async function viewTruhe(store = 'truhe') {
     const n = h('input', { type: 'text', maxlength: 80, required: true, value: it.name });
     const k = kindPicker(it.meat);
     const m = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', required: true, value: Number(it.qty), inputmode: 'decimal' });
-    const u = h('select', {}, U.map((x) => h('option', { value: x, text: x, selected: x === (it.unit || U[0]) })));
+    const u = h('select', {}, U.map((x) => h('option', { value: x, text: unitText(1, x, cfg.longUnits), selected: x === (it.unit || U[0]) })));
     const d = h('input', { type: 'date', required: true, value: it.added });
     inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), ...k.labels, lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-unit'), cfg.date && lab(cfg.date, d, 'w-date')].filter(Boolean), 'Speichern', async () => {
       const name = n.value.trim(); if (!name) { toast('Bitte einen Namen eintragen.'); return; }
@@ -862,7 +864,7 @@ async function viewTruhe(store = 'truhe') {
         cfg.ideas && h('span', { class: 'chip' + (m >= 6 ? ' warn' : ''), text: m < 1 ? 'frisch' : m + ' Mon.' }),
         h('div', { class: 'stepper' },
           h('button', { type: 'button', 'aria-label': 'Weniger', onclick: () => adjust(it, -step(it)) }, icon('minus')),
-          h('output', { text: `${fzQty(it.qty)} ${unitText(it.qty, it.unit || U[0])}` }),
+          h('output', { text: `${fzQty(it.qty)} ${unitText(it.qty, it.unit || U[0], cfg.longUnits)}` }),
           h('button', { type: 'button', 'aria-label': 'Mehr', onclick: () => adjust(it, step(it)) }, icon('plus'))),
         h('button', { class: 'iconbtn', type: 'button', 'aria-label': it.name + ' bearbeiten', onclick: () => edit(it, li) }, icon('edit')),
         h('button', { class: 'iconbtn del', type: 'button', 'aria-label': it.name + ' ganz entfernen', onclick: () => act(sb.from('freezer').delete().eq('id', it.id)) }, icon('x')));
