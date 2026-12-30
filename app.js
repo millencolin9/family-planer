@@ -714,7 +714,7 @@ const VR_GUESS = [
 const STORES = {
   truhe: { title: 'Gefriertruhe', kinds: FZ_KINDS, guess: FZ_GUESS, units: FZ_UNITS, search: 'In der Truhe suchen', date: 'Eingefroren', dateWord: 'eingefroren', ideas: true,
     empty: 'Die Truhe ist leer. Trage oben ein, was du einfrierst.', placeholder: 'z. B. Bolognese' },
-  vorrat: { title: 'Konserven', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Pkg', 'kg'], search: 'In den Konserven suchen', date: 'Gekauft', dateWord: 'gekauft', ideas: false,
+  vorrat: { title: 'Konserven', kinds: VR_KINDS, guess: VR_GUESS, units: ['Dose', 'Pkg', 'kg'], search: 'In den Konserven suchen', date: '', dateWord: '', ideas: false,
     empty: 'Noch nichts eingetragen. Trage oben ein, was im Vorrat steht.', placeholder: 'z. B. Spaghetti' },
 };
 const isAnimal = (v) => v === 'Fisch' || FZ_KINDS.Fleisch.includes(v);
@@ -769,7 +769,7 @@ async function viewTruhe(store = 'truhe') {
   let meatChosen = false;
   meat.onchange(() => { meatChosen = true; });
   name.addEventListener('input', () => { if (!meatChosen) meat.set(cfg.guess.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''); });
-  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), meat.labels, lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-unit'), lab(cfg.date, date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), meat.labels, lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-unit'), cfg.date && lab(cfg.date, date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
   form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ store, name: name.value.trim(), meat: meat.value, qty: fzNum(qty.value) || 1, unit: unit.value, added: date.value || ymd(new Date()) })); });
   const search = h('input', { type: 'search', value: st.search, placeholder: cfg.search, 'aria-label': cfg.search });
   let sort = 'alt';
@@ -799,7 +799,7 @@ async function viewTruhe(store = 'truhe') {
     const m = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', required: true, value: Number(it.qty), inputmode: 'decimal' });
     const u = h('select', {}, U.map((x) => h('option', { value: x, text: x, selected: x === (it.unit || U[0]) })));
     const d = h('input', { type: 'date', required: true, value: it.added });
-    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), ...k.labels, lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-unit'), lab(cfg.date, d, 'w-date')], 'Speichern', async () => {
+    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), ...k.labels, lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-unit'), cfg.date && lab(cfg.date, d, 'w-date')].filter(Boolean), 'Speichern', async () => {
       const name = n.value.trim(); if (!name) { toast('Bitte einen Namen eintragen.'); return; }
       await act(sb.from('freezer').update({ name, meat: k.value, qty: fzNum(m.value) || 0.1, unit: u.value, added: d.value }).eq('id', it.id), 'Gespeichert.');
     });
@@ -857,7 +857,7 @@ async function viewTruhe(store = 'truhe') {
     const vis = items.filter((it) => (!st.type || grp(it.meat) === st.type) && (!st.meat || it.meat === st.meat) && (!s || `${it.name} ${it.meat || ''} ${grp(it.meat)}`.toLowerCase().includes(s)));
     ul.replaceChildren(...(vis.length ? [...vis].sort(FZ_SORTS[sort][1]).map((it) => {
       const m = months(it);
-      const meta = [it.meat, it.place, cfg.dateWord + ' ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
+      const meta = [it.meat, it.place, cfg.dateWord && cfg.dateWord + ' ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
       const li = h('li', { class: 'fz' }, h('div', { class: 'grow-txt' }, h('strong', { text: it.name }), h('span', { class: 'meta', text: meta })),
         cfg.ideas && h('span', { class: 'chip' + (m >= 6 ? ' warn' : ''), text: m < 1 ? 'frisch' : m + ' Mon.' }),
         h('div', { class: 'stepper' },
