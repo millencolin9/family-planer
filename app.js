@@ -118,7 +118,7 @@ function toEvent(e, cal) {
   const allDay = !!e.start.date;
   const start = allDay ? new Date(e.start.date + 'T00:00') : new Date(e.start.dateTime);
   const end = allDay ? new Date(e.end.date + 'T00:00') : new Date(e.end.dateTime);
-  return { id: e.id, title: e.summary || '(ohne Titel)', start, end, allDay, cal, link: e.htmlLink, place: e.location, status: e.status };
+  return { id: e.id, title: e.summary || '(ohne Titel)', start, end, allDay, cal, link: e.htmlLink, place: e.location, status: e.status, type: e.eventType };
 }
 async function loadEvents() {
   if (!calendars.length) await loadCalendars();
@@ -212,7 +212,7 @@ async function viewStart() {
   let todayBox;
   try {
     week = mondayOf(today); await loadEvents();
-    const todays = eventsOn(today);
+    const todays = withoutDoubleBirthdays(eventsOn(today), soon.filter((x) => x.o.inDays === 0).map((x) => x.b));
     todayBox = todays.length ? h('ul', { class: 'list' }, todays.map(eventRow)) : h('p', { class: 'empty', text: 'Heute steht nichts im Kalender.' });
   } catch (err) {
     if (!(err instanceof NeedGoogle)) throw err;
@@ -988,6 +988,31 @@ function bdText(b, o) {
   return { when, what };
 }
 async function loadBirthdays() { return q(sb.from('birthdays').select('*')); }
+// Namensteile aus "Anna Hubers Geburtstag" oder "Alles Gute, Anna!" für den Vergleich
+const BD_WORDS = new Set(['geburtstag', 'geburtstage', 'geb', 'birthday', 'happy', 'hat', 'hats', 'heute', 'alles', 'gute', 'zum', 'von', 'vom', 'der', 'die', 'und', 'wird', 'jahre', 'jahrestag', 'hochzeitstag', 'anniversary', 's']);
+const nameParts = (t) => t.toLowerCase().normalize('NFC').split(/[^\p{L}]+/u).filter((w) => w && !BD_WORDS.has(w));
+const samePart = (a, b) => a === b || a + 's' === b || b + 's' === a;
+function sameName(a, b) {
+  const [s, l] = [nameParts(a), nameParts(b)].sort((x, y) => x.length - y.length);
+  return s.length > 0 && s.every((w) => l.some((v) => samePart(w, v)));
+}
+function eventKind(e) {
+  if (!e.allDay) return null;
+  if (/jahrestag|hochzeitstag|anniversary/i.test(e.title)) return 'Jahrestag';
+  return e.type === 'birthday' || /geburtstag|birthday|\bgeb\b/i.test(e.title) ? 'Geburtstag' : null;
+}
+// Geburtstage aus Google weglassen, die schon in der Familienliste stehen oder in mehreren Kalendern vorkommen
+function withoutDoubleBirthdays(evs, bdays) {
+  const seen = [];
+  return evs.filter((e) => {
+    const kind = eventKind(e);
+    if (!kind) return true;
+    if (bdays.some((b) => b.kind === kind && sameName(b.name, e.title))) return false;
+    if (seen.some((x) => x.kind === kind && sameName(x.title, e.title))) return false;
+    seen.push({ kind, title: e.title });
+    return true;
+  });
+}
 function upcoming(list, days) {
   const t = new Date(); t.setHours(0, 0, 0, 0);
   return list.map((b) => ({ b, o: nextOcc(b, t) })).filter((x) => days == null || x.o.inDays <= days).sort((a, c) => a.o.inDays - c.o.inDays);
@@ -1001,7 +1026,7 @@ function bdRow({ b, o }, extra) {
 async function viewGeburtstage() {
   chrome('Geburtstage', true);
   const list = upcoming(await loadBirthdays());
-  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Geburtstage und Jahrestage' }), h('p', { class: 'sub', text: 'Die nächsten zuerst. Auf der Startseite erscheinen sie 14 Tage vorher.' })));
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Geburtstage und Jahrestage' }), h('p', { class: 'sub', text: 'Die nächsten zuerst. Auf der Startseite erscheinen sie 14 Tage vorher, die Push-Nachricht kommt nur am Tag selbst.' })));
   if (adult()) {
     const name = h('input', { type: 'text', maxlength: 60, required: true, placeholder: 'z. B. Oma Hilde' });
     const day = h('input', { type: 'date', required: true });
@@ -1010,7 +1035,12 @@ async function viewGeburtstage() {
     const note = h('input', { type: 'text', maxlength: 80, placeholder: 'z. B. Geschenkidee' });
     const form = h('form', { class: 'row' }, lab('Name', name, 'grow'), lab('Datum', day, 'w-date'), lab('Art', kind, 'grow'), lab('Notiz', note, 'grow'),
       h('label', { class: 'f check' }, yk, 'Jahr bekannt'), h('button', { class: 'btn', type: 'submit', text: 'Speichern' }));
-    form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('birthdays').insert({ name: name.value.trim(), day: day.value, kind: kind.value, year_known: yk.checked, note: note.value.trim() })); });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const twin = list.find((x) => x.b.kind === kind.value && x.b.day.slice(5) === day.value.slice(5) && sameName(x.b.name, name.value));
+      if (twin && !confirm(`${twin.b.name} steht an diesem Tag schon in der Liste. Trotzdem speichern?`)) return;
+      act(sb.from('birthdays').insert({ name: name.value.trim(), day: day.value, kind: kind.value, year_known: yk.checked, note: note.value.trim() }));
+    });
     card.append(form);
   }
   card.append(h('ul', { class: 'list' }, list.length ? list.map((x) => bdRow(x,
