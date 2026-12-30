@@ -69,21 +69,19 @@ async function morning(today: string) {
     admin.from('birthdays').select('name,day,kind,year_known'),
     admin.from('todos').select('title,member_id,due').eq('done', false).not('due', 'is', null).lte('due', today),
     admin.from('meals').select('text').eq('day', today).maybeSingle()]);
-  const soon: string[] = [];
+  // Geburtstage und Jahrestage nur am Tag selbst; der 29. Februar zählt in Nicht-Schaltjahren als 1. März (wie in der App)
+  const year = +today.slice(0, 4), leap = new Date(Date.UTC(year, 1, 29)).getUTCMonth() === 1;
+  const bdLines: string[] = [];
   for (const b of bdays || []) {
-    const md = b.day.slice(5);
-    for (const [n, w] of [[0, 'heute'], [1, 'morgen'], [7, 'in einer Woche']] as const) {
-      const d = addDay(today, n);
-      if (d.slice(5) === md) {
-        const age = b.year_known ? +d.slice(0, 4) - +b.day.slice(0, 4) : null;
-        soon.push(`${b.name} ${w}${b.kind === 'Geburtstag' ? (age ? ` (wird ${age})` : ' Geburtstag') : (age ? ` (${age}. Jahrestag)` : ' Jahrestag')}`);
-      }
-    }
+    const md = b.day.slice(5) === '02-29' && !leap ? '03-01' : b.day.slice(5);
+    if (md !== today.slice(5)) continue;
+    const age = b.year_known ? year - +b.day.slice(0, 4) : null;
+    bdLines.push(`${b.name} heute${b.kind === 'Geburtstag' ? (age ? ` (wird ${age})` : ' Geburtstag') : (age ? ` (${age}. Jahrestag)` : ' Jahrestag')}`);
   }
   let n = 0;
   for (const r of await recipients()) {
     const mine = (todos || []).filter((t) => t.member_id == null || t.member_id === r.member_id || r.role !== 'kind');
-    const lines = [...soon];
+    const lines = [...bdLines];
     if (mine.length) lines.push(`${mine.length} To-do${mine.length > 1 ? 's' : ''} fällig: ${mine.slice(0, 3).map((t) => t.title).join(', ')}${mine.length > 3 ? ' …' : ''}`);
     if (meal?.text) lines.push(`Essen: ${meal.text}`);
     if (!lines.length) continue;
