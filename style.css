@@ -87,6 +87,7 @@ input[type="text"], input[type="number"], input[type="date"], input[type="url"],
 input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .grow { flex: 1 1 140px; }
 .w-qty { flex: 0 0 72px; }
+.w-unit { flex: 0 0 96px; }
 .w-date { flex: 0 1 150px; }
 .w-meat { flex: 0 1 150px; }
 .fz-tools { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -196,6 +197,7 @@ body.setup form { display: flex; flex-direction: column; gap: 12px; }
 .t-essen { --tc: var(--c-essen); --tcs: var(--cs-essen); }
 .t-haushalt { --tc: var(--c-haushalt); --tcs: var(--cs-haushalt); }
 .t-rezepte { --tc: var(--c-stundenplan); --tcs: var(--cs-stundenplan); }
+.t-vorrat { --tc: var(--c-wetter); --tcs: var(--cs-wetter); }
 .t-nummern { --tc: var(--c-nummern); --tcs: var(--cs-nummern); }
 .t-ki { --tc: var(--c-ki); --tcs: var(--cs-ki); }
 .t-wetter { --tc: var(--c-wetter); --tcs: var(--cs-wetter); }
