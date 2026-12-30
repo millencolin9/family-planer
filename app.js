@@ -1433,7 +1433,8 @@ function viewLogin(msg, reconnect) {
   main.replaceChildren(h('section', { class: 'card login' },
     h('h1', { text: reconnect ? 'Google Kalender' : 'Familienplaner' }),
     h('p', { class: 'lead', text: reconnect ? 'Einmal mit Google verbinden, danach bleibt die Verbindung bestehen.' : 'Nur für unsere Familie.' }),
-    msg ? h('p', { class: 'status', text: msg }) : null, btn));
+    msg ? h('p', { class: 'status', text: msg }) : null, btn,
+    h('p', { class: 'lead note' }, h('a', { href: 'ueber.html', text: 'Über den Familienplaner' }), ' · ', h('a', { href: 'datenschutz.html', text: 'Datenschutz' }))));
 }
 
 /* ---------- Ablauf ---------- */
