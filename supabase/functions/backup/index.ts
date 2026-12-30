@@ -84,15 +84,13 @@ async function upload(token: string, parent: string, name: string, bytes: Uint8A
   return f as { id: string; webViewLink: string };
 }
 
-// Welche Sicherungen weg können: pro Tag zählt nur die neueste Datei, davon bleiben die letzten `keep` Tage und die erste jedes Monats.
+// Welche Sicherungen weg können: pro Tag zählt nur die neueste Datei, davon bleiben die letzten `keep` Tage.
 const PREFIX = 'Familienplaner-Sicherung-';
 export function surplus(files: { id: string; name: string; createdTime: string }[], keep: number) {
   const mine = files.filter((f) => /^Familienplaner-Sicherung-\d{4}-\d\d-\d\d\.zip$/.test(f.name))
     .sort((a, b) => b.name.localeCompare(a.name) || b.createdTime.localeCompare(a.createdTime));
   const newest = mine.filter((f, i) => !i || mine[i - 1].name !== f.name);
   const stay = new Set(newest.slice(0, keep).map((f) => f.id));
-  const month = (f?: { name: string }) => f?.name.slice(PREFIX.length, PREFIX.length + 7);
-  newest.forEach((f, i) => { if (month(newest[i + 1]) !== month(f)) stay.add(f.id); });
   return mine.filter((f) => !stay.has(f.id));
 }
 // Alte Sicherungen in den Papierkorb legen (Google leert ihn nach 30 Tagen)

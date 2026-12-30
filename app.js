@@ -347,7 +347,7 @@ async function backupCard() {
       h('a', { href: st.folder_url || st.last_url, target: '_blank', rel: 'noopener', text: 'In Google Drive öffnen' })]
     : 'Es gibt noch keine Sicherung.'),
   lab('So viele Tage aufheben', keepSelect(st.keep)),
-  h('p', { class: 'note', text: 'Ältere Sicherungen kommen in den Papierkorb von Google Drive. Die erste Sicherung jedes Monats bleibt immer erhalten.' }),
+  h('p', { class: 'note', text: 'Ältere Sicherungen kommen in den Papierkorb von Google Drive.' }),
   h('div', { class: 'btns' },
     h('button', { class: 'btn quiet small', type: 'button', text: 'Jetzt sichern', onclick: run(() => backupFn('run'), 'Sicherung liegt in Google Drive.') }),
     st.last_error ? h('button', { class: 'btn quiet small', type: 'button', text: 'Neu verbinden', onclick: connectDrive }) : null,
