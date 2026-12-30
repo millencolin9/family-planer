@@ -1068,25 +1068,126 @@ async function viewGeburtstage() {
 
 /* ---------- Dokumente ---------- */
 const DOC_CATS = ['Gesundheit', 'Versicherung', 'Garantie', 'Ausweise', 'Schule', 'Sonstiges'];
+const DOC_TYPES = 'image/png,image/jpeg,image/webp,image/heic,application/pdf';
+const DOC_MAX = 20 * 1024 * 1024;
 let docSearch = '';
+const byTitle = (a, b) => a.title.localeCompare(b.title, 'de', { numeric: true });
+const DOC_SORTS = { bereich: ['Nach Bereich'], az: ['Name A bis Z', byTitle], za: ['Name Z bis A', (a, b) => byTitle(b, a)] };
+const docPages = (d) => [{ path: d.path, mime: d.mime, size: d.size }, ...(d.more || [])];
+const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// Fotos verkleinern: längste Seite höchstens 2400 Pixel, als JPEG. PDFs, kleine Bilder und alles, was der Browser nicht lesen kann, bleiben wie sie sind.
+async function shrinkPhoto(f) {
+  const heic = f.type === 'image/heic';
+  if (!f.type.startsWith('image/') || (f.size < 500 * 1024 && !heic)) return f;
+  try {
+    const { blob } = await toJpeg(await createImageBitmap(f, { imageOrientation: 'from-image' }), 0.85);
+    if (!blob || (blob.size >= f.size && !heic)) return f;
+    return new File([blob], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch { return f; }
+}
+async function toJpeg(img, quality) {
+  const k = Math.min(1, 2400 / Math.max(img.width, img.height));
+  const c = h('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) }), ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, 0, 0, c.width, c.height); img.close();
+  return { blob: await new Promise((ok) => c.toBlob(ok, 'image/jpeg', quality)), width: c.width, height: c.height };
+}
+// PDFs verkleinern: nur die eingebetteten Bilder (Scans) werden neu gespeichert, Text bleibt Text.
+// Signierte PDFs (Amtssignatur) bleiben unangetastet, sonst wäre die Signatur ungültig.
+const PDF_LIB = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js';
+async function shrinkPdf(f) {
+  if (f.type !== 'application/pdf' || f.size < 500 * 1024) return f;
+  try {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    if (new TextDecoder('latin1').decode(bytes).includes('/ByteRange')) return f;
+    const { PDFDocument, PDFName, PDFRawStream, PDFNumber, PDFArray, PDFRef, decodePDFRawStream } = await import(PDF_LIB);
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false }), N = (x) => PDFName.of(x);
+    const images = doc.context.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFRawStream && o.dict.lookup(N('Subtype')) === N('Image'));
+    const masks = new Set(images.flatMap(([, o]) => ['SMask', 'Mask'].map((k) => o.dict.get(N(k)))).filter((x) => x instanceof PDFRef));
+    for (const [ref, o] of images) {
+      const d = o.dict, num = (k) => { const v = d.lookup(N(k)); return v instanceof PDFNumber ? v.asNumber() : 0; };
+      if (masks.has(ref) || o.contents.length < 100 * 1024 || num('BitsPerComponent') !== 8) continue;
+      if (['Decode', 'DecodeParms', 'ImageMask'].some((k) => d.has(N(k))) || d.lookup(N('Mask')) instanceof PDFArray) continue;
+      const cs = d.lookup(N('ColorSpace')), icc = cs instanceof PDFArray && cs.lookup(0) === N('ICCBased') ? cs.lookup(1).dict.lookup(N('N'))?.asNumber() : 0;
+      const ch = cs === N('DeviceRGB') || icc === 3 ? 3 : cs === N('DeviceGray') || icc === 1 ? 1 : 0;
+      if (!ch) continue;
+      let filter = d.lookup(N('Filter')); if (filter instanceof PDFArray && filter.size() === 1) filter = filter.lookup(0);
+      const w = num('Width'), hgt = num('Height');
+      let img;
+      try {
+        if (filter === N('DCTDecode')) img = await createImageBitmap(new Blob([withoutExif(o.contents)], { type: 'image/jpeg' }));
+        else if (filter === N('FlateDecode')) {
+          const raw = decodePDFRawStream(o).decode(); if (raw.length < w * hgt * ch) continue;
+          const px = new ImageData(w, hgt);
+          for (let i = 0, p = 0; i < px.data.length; i += 4, p += ch) { px.data[i] = raw[p]; px.data[i + 1] = raw[p + (ch === 3 ? 1 : 0)]; px.data[i + 2] = raw[p + (ch === 3 ? 2 : 0)]; px.data[i + 3] = 255; }
+          img = await createImageBitmap(px);
+        } else continue;
+      } catch { continue; }
+      const { blob, width, height } = await toJpeg(img, 0.8);
+      if (!blob || blob.size > o.contents.length * 0.9) continue;
+      const nd = d.clone(doc.context);
+      for (const [k, v] of Object.entries({ Width: width, Height: height, Filter: 'DCTDecode', ColorSpace: 'DeviceRGB', Length: blob.size })) nd.set(N(k), typeof v === 'number' ? PDFNumber.of(v) : N(v));
+      doc.context.assign(ref, PDFRawStream.of(nd, new Uint8Array(await blob.arrayBuffer())));
+    }
+    const out = await doc.save();
+    return out.length < f.size * 0.9 ? new File([out], f.name, { type: f.type }) : f;
+  } catch { return f; }
+}
+// EXIF aus einem JPEG entfernen: PDFs beachten die Drehung darin nicht, der Browser schon
+function withoutExif(b) {
+  const keep = [b.subarray(0, 2)]; let i = 2;
+  while (i + 4 <= b.length && b[i] === 0xff && b[i + 1] !== 0xda) {
+    const len = 2 + b[i + 2] * 256 + b[i + 3];
+    if (b[i + 1] !== 0xe1) keep.push(b.subarray(i, i + len));
+    i += len;
+  }
+  return new Blob([...keep, b.subarray(i)]);
+}
+// Lädt alle Dateien hoch; klappt eine nicht, werden die schon hochgeladenen wieder entfernt.
+async function uploadDocFiles(category, files) {
+  const done = [];
+  for (const orig of files) {
+    const f = await shrinkPdf(await shrinkPhoto(orig)), mime = f.type || 'application/octet-stream';
+    const path = `${category}/${Date.now()}-${done.length + 1}-${f.name.replace(/[^\w.-]/g, '_')}`;
+    const { error } = await sb.storage.from('dokumente').upload(path, f, { contentType: mime });
+    if (error) {
+      if (done.length) await sb.storage.from('dokumente').remove(done.map((x) => x.path));
+      toast('Hochladen fehlgeschlagen: ' + error.message); return null;
+    }
+    done.push({ path, mime, size: f.size });
+  }
+  return done;
+}
+const tooBig = (files) => { const f = files.find((x) => x.size > DOC_MAX); if (f) toast(`"${f.name}" ist größer als 20 MB.`); return !!f; };
 async function viewDokumente() {
   chrome('Dokumente', true);
   const docs = await q(sb.from('documents').select('*').order('uploaded_at', { ascending: false }));
   const title = h('input', { type: 'text', maxlength: 80, required: true, placeholder: 'z. B. E-Card Paul' });
   const cat = h('select', {}, DOC_CATS.map((c) => h('option', { value: c, text: c })));
   const until = h('input', { type: 'date' });
-  const file = h('input', { type: 'file', required: true, accept: 'image/png,image/jpeg,image/webp,image/heic,application/pdf' });
+  const file = h('input', { type: 'file', multiple: true, accept: DOC_TYPES });
   const btn = h('button', { class: 'btn', type: 'submit' }, icon('upload'), 'Hochladen');
-  const form = h('form', { class: 'row' }, lab('Titel', title, 'grow'), lab('Bereich', cat, 'grow'), lab('Gültig bis', until, 'w-date'), lab('Datei (Foto oder PDF, max. 20 MB)', file, 'grow'), btn);
+  // Auswahl sammeln: am Handy kommt pro Aufnahme nur ein Foto, die Rückseite wird danach dazugewählt.
+  let picked = [];
+  const pickList = h('ul', { class: 'list full', hidden: true });
+  const showPicked = () => {
+    pickList.hidden = !picked.length;
+    pickList.replaceChildren(...picked.map((f, i) => h('li', {}, icon('doc'),
+      h('div', { class: 'grow-txt' }, h('strong', { text: `Seite ${i + 1}` }), h('span', { class: 'meta', text: `${f.name} · ${fmtSize(f.size)}` })),
+      h('button', { class: 'iconbtn del', type: 'button', 'aria-label': `Seite ${i + 1} entfernen`, onclick: () => { picked.splice(i, 1); showPicked(); } }, icon('x')))));
+  };
+  file.addEventListener('change', () => { const add = [...file.files]; file.value = ''; if (!tooBig(add)) { picked.push(...add); showPicked(); } });
+  const form = h('form', { class: 'row' }, lab('Titel', title, 'grow'), lab('Bereich', cat, 'grow'), lab('Gültig bis', until, 'w-date'), lab('Fotos oder PDF (je max. 20 MB)', file, 'grow'), btn,
+    h('p', { class: 'note full', text: 'Ausweis? Wähle Vorder- und Rückseite gemeinsam oder nacheinander aus, beide landen im selben Dokument. Große Fotos und gescannte PDFs werden automatisch verkleinert.' }), pickList);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const f = file.files[0]; if (!f) return;
-    if (f.size > 20 * 1024 * 1024) { toast('Die Datei ist größer als 20 MB.'); return; }
+    if (!picked.length) { toast('Bitte zuerst eine Datei auswählen.'); return; }
     btn.disabled = true;
-    const path = `${cat.value}/${Date.now()}-${f.name.replace(/[^\w.-]/g, '_')}`;
-    const up = await sb.storage.from('dokumente').upload(path, f, { contentType: f.type || 'application/octet-stream' });
-    if (up.error) { btn.disabled = false; toast('Hochladen fehlgeschlagen: ' + up.error.message); return; }
-    act(sb.from('documents').insert({ title: title.value.trim() || f.name, category: cat.value, path, mime: f.type || 'application/octet-stream', size: f.size, valid_until: until.value || null }), 'Dokument gespeichert.');
+    const up = await uploadDocFiles(cat.value, picked);
+    if (!up) { btn.disabled = false; return; }
+    const [first, ...more] = up;
+    const ok = await act(sb.from('documents').insert({ title: title.value.trim() || picked[0].name.slice(0, 80), category: cat.value, ...first, ...(more.length ? { more } : {}), valid_until: until.value || null }), 'Dokument gespeichert.');
+    if (!ok) { await sb.storage.from('dokumente').remove(up.map((x) => x.path)); btn.disabled = false; }
   });
   const open = async (d) => {
     const w = window.open('', '_blank');
@@ -1094,12 +1195,45 @@ async function viewDokumente() {
     if (error) { w?.close(); toast('Öffnen fehlgeschlagen: ' + error.message); return; }
     if (w) w.location = data.signedUrl; else location.href = data.signedUrl;
   };
+  // Mehrere Seiten: direkt unter dem Eintrag auf- und zuklappen
+  const toggle = async (d, li) => {
+    const old = li.querySelector('.docpages'); if (old) { old.remove(); return; }
+    const box = h('div', { class: 'docpages' }, h('p', { class: 'empty', text: 'Lädt ...' })); li.append(box);
+    const pages = docPages(d);
+    const { data, error } = await sb.storage.from('dokumente').createSignedUrls(pages.map((x) => x.path), 300);
+    if (error) { box.remove(); toast('Öffnen fehlgeschlagen: ' + error.message); return; }
+    box.replaceChildren(...pages.map((x, i) => {
+      const url = data[i]?.signedUrl, name = `Seite ${i + 1}`;
+      if (!url) return h('p', { class: 'empty', text: name + ' fehlt.' });
+      const link = () => h('a', { class: 'btn quiet small', href: url, target: '_blank', rel: 'noopener' }, icon('link'), name + ' öffnen');
+      if (!x.mime.startsWith('image/')) return link();
+      const a = h('a', { href: url, target: '_blank', rel: 'noopener' });
+      // Manche Browser zeigen HEIC nicht an, dann bleibt der Link
+      a.append(h('img', { src: url, alt: `${d.title}, ${name}`, onerror: () => a.replaceWith(link()) }));
+      return a;
+    }));
+  };
+  const addPages = (d) => {
+    const inp = h('input', { type: 'file', multiple: true, accept: DOC_TYPES });
+    inp.addEventListener('change', async () => {
+      const files = [...inp.files]; if (!files.length || tooBig(files)) return;
+      toast('Wird hochgeladen ...');
+      const up = await uploadDocFiles(d.category, files); if (!up) return;
+      const ok = await act(sb.from('documents').update({ more: [...(d.more || []), ...up] }).eq('id', d.id), 'Seite hinzugefügt.');
+      if (!ok) await sb.storage.from('dokumente').remove(up.map((x) => x.path));
+    });
+    inp.click();
+  };
   const del = async (d) => {
     if (!confirm(`"${d.title}" wirklich löschen?`)) return;
-    await sb.storage.from('dokumente').remove([d.path]);
+    await sb.storage.from('dokumente').remove(docPages(d).map((x) => x.path));
     act(sb.from('documents').delete().eq('id', d.id), 'Gelöscht.');
   };
   const search = h('input', { type: 'search', value: docSearch, placeholder: 'Dokumente durchsuchen', 'aria-label': 'Dokumente durchsuchen' });
+  let sort = 'bereich';
+  try { const v = localStorage.getItem('fp-dok-sort'); if (Object.hasOwn(DOC_SORTS, v)) sort = v; } catch {}
+  const order = h('select', { 'aria-label': 'Sortieren' }, Object.entries(DOC_SORTS).map(([k, [text]]) => h('option', { value: k, text, selected: k === sort })));
+  order.addEventListener('change', () => { sort = order.value; try { localStorage.setItem('fp-dok-sort', sort); } catch {} fill(); });
   const body = h('div', { class: 'stack' });
   const t0 = ymd(new Date()), soon = ymd(addDays(new Date(), 60));
   function fill() {
@@ -1107,22 +1241,28 @@ async function viewDokumente() {
     const vis = docs.filter((d) => !s || d.title.toLowerCase().includes(s) || d.category.toLowerCase().includes(s));
     body.replaceChildren();
     if (!vis.length) { body.append(h('p', { class: 'empty', text: docs.length ? 'Nichts gefunden.' : 'Noch keine Dokumente. Lade oben das erste hoch.' })); return; }
-    for (const c of DOC_CATS) {
-      const list = vis.filter((d) => d.category === c); if (!list.length) continue;
-      body.append(h('div', {}, h('p', { class: 'grp', text: c }), h('ul', { class: 'list' }, list.map((d) => {
+    // Nach Namen sortiert ist es eine durchgehende Liste, der Bereich steht dann beim Dokument
+    const cmp = DOC_SORTS[sort][1];
+    const groups = cmp ? [[null, [...vis].sort(cmp)]] : DOC_CATS.map((c) => [c, vis.filter((d) => d.category === c)]);
+    for (const [c, list] of groups) {
+      if (!list.length) continue;
+      body.append(h('div', {}, c && h('p', { class: 'grp', text: c }), h('ul', { class: 'list' }, list.map((d) => {
         let chip = null;
         if (d.valid_until) { const late = d.valid_until < t0; chip = h('span', { class: 'chip' + (late || d.valid_until <= soon ? ' warn' : ''), text: (late ? 'abgelaufen ' : 'bis ') + new Date(d.valid_until + 'T00:00').toLocaleDateString('de-AT') }); }
-        const kb = d.size > 1048576 ? (d.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(d.size / 1024)) + ' KB';
-        return h('li', {}, icon('doc'),
-          h('div', { class: 'grow-txt' }, h('strong', {}, h('a', { href: '#dokumente', text: d.title, onclick: (e) => { e.preventDefault(); open(d); } })),
-            h('span', { class: 'meta', text: `${d.mime === 'application/pdf' ? 'PDF' : 'Bild'} · ${kb} · ${new Date(d.uploaded_at).toLocaleDateString('de-AT')}` })),
-          chip, h('button', { class: 'iconbtn del', type: 'button', 'aria-label': d.title + ' löschen', onclick: () => del(d) }, icon('x')));
+        const pages = docPages(d), many = pages.length > 1;
+        const kind = many ? pages.length + ' Seiten' : d.mime === 'application/pdf' ? 'PDF' : 'Bild';
+        const li = h('li', { class: 'docrow' }, icon('doc'),
+          h('div', { class: 'grow-txt' }, h('strong', {}, h('a', { href: '#dokumente', text: d.title, onclick: (e) => { e.preventDefault(); many ? toggle(d, li) : open(d); } })),
+            h('span', { class: 'meta', text: `${c ? '' : d.category + ' · '}${kind} · ${fmtSize(pages.reduce((n, x) => n + x.size, 0))} · ${new Date(d.uploaded_at).toLocaleDateString('de-AT')}` })),
+          h('div', { class: 'docact' }, chip, h('button', { class: 'iconbtn', type: 'button', title: 'Seite hinzufügen', 'aria-label': 'Seite zu ' + d.title + ' hinzufügen', onclick: () => addPages(d) }, icon('plus')),
+          h('button', { class: 'iconbtn del', type: 'button', 'aria-label': d.title + ' löschen', onclick: () => del(d) }, icon('x'))));
+        return li;
       }))));
     }
   }
   search.addEventListener('input', fill); fill();
   main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Dokumente' }), h('p', { class: 'sub', text: 'Privat, nur für Eltern sichtbar' })),
-    form, search, body));
+    form, h('div', { class: 'docfind' }, search, order), body));
 }
 
 /* ---------- Home Assistant ---------- */
