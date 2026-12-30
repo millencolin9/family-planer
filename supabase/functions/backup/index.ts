@@ -1,9 +1,10 @@
-// Monatliche Sicherung in den Google Drive des Admins.
+// Tägliche Sicherung in den Google Drive des Admins.
 // action "status":     Stand für die App
 // action "connect":    Refresh-Token mit Drive-Berechtigung prüfen, speichern und sofort einmal sichern
 // action "run":        jetzt sichern
+// action "keep":       Anzahl der Tagessicherungen ändern, die in Drive bleiben
 // action "disconnect": Verbindung löschen (vorhandene Sicherungen in Drive bleiben)
-// action "cron":       täglich von pg_cron; sichert nur, wenn es in diesem Monat noch keine Sicherung gibt
+// action "cron":       täglich von pg_cron; sichert nur, wenn es heute noch keine Sicherung gibt
 // Die Berechtigung drive.file erlaubt nur Zugriff auf Dateien, die diese App selbst angelegt hat.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { strToU8, zipSync, type Zippable } from 'npm:fflate@0.8.2';
@@ -23,7 +24,7 @@ const cors = (origin: string | null) => ({
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || (() => { try { return JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}').default; } catch { return undefined; } })();
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey!, { auth: { persistSession: false } });
 
-type State = { user_id: string; refresh_token: string; folder_id: string | null; last_ok: string | null; last_file: string | null; last_url: string | null; last_size: number | null; last_error: string | null; last_error_at: string | null; notified_at: string | null };
+type State = { user_id: string; refresh_token: string; folder_id: string | null; keep: number; last_ok: string | null; last_file: string | null; last_url: string | null; last_size: number | null; last_error: string | null; last_error_at: string | null; notified_at: string | null };
 async function getState() {
   const { data, error } = await admin.from('backup_state').select('*').maybeSingle();
   if (error) throw new Error('Datenbank: ' + error.message);
@@ -34,7 +35,7 @@ async function setState(patch: Partial<State>) {
   if (error) throw new Error('Datenbank: ' + error.message);
 }
 const viennaDay = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
-const sameMonth = (iso: string | null) => !!iso && viennaDay(new Date(iso)).slice(0, 7) === viennaDay().slice(0, 7);
+const isToday = (iso: string | null) => !!iso && viennaDay(new Date(iso)) === viennaDay();
 
 /* ---------- Google ---------- */
 async function accessToken(refresh_token: string) {
@@ -83,6 +84,31 @@ async function upload(token: string, parent: string, name: string, bytes: Uint8A
   return f as { id: string; webViewLink: string };
 }
 
+// Welche Sicherungen weg können: pro Tag zählt nur die neueste Datei, davon bleiben die letzten `keep` Tage und die erste jedes Monats.
+const PREFIX = 'Familienplaner-Sicherung-';
+export function surplus(files: { id: string; name: string; createdTime: string }[], keep: number) {
+  const mine = files.filter((f) => /^Familienplaner-Sicherung-\d{4}-\d\d-\d\d\.zip$/.test(f.name))
+    .sort((a, b) => b.name.localeCompare(a.name) || b.createdTime.localeCompare(a.createdTime));
+  const newest = mine.filter((f, i) => !i || mine[i - 1].name !== f.name);
+  const stay = new Set(newest.slice(0, keep).map((f) => f.id));
+  const month = (f?: { name: string }) => f?.name.slice(PREFIX.length, PREFIX.length + 7);
+  newest.forEach((f, i) => { if (month(newest[i + 1]) !== month(f)) stay.add(f.id); });
+  return mine.filter((f) => !stay.has(f.id));
+}
+// Alte Sicherungen in den Papierkorb legen (Google leert ihn nach 30 Tagen)
+async function cleanUp(token: string, parent: string, keep: number) {
+  const files: { id: string; name: string; createdTime: string }[] = [];
+  let page = '';
+  do {
+    const p = new URLSearchParams({ q: `'${parent}' in parents and trashed = false`, fields: 'nextPageToken,files(id,name,createdTime)', pageSize: '1000', ...(page ? { pageToken: page } : {}) });
+    const r = await (await drive(token, `${API}?${p}`)).json();
+    files.push(...r.files); page = r.nextPageToken || '';
+  } while (page);
+  for (const f of surplus(files, keep)) {
+    await drive(token, `${API}/${f.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
+  }
+}
+
 /* ---------- Sicherung ---------- */
 async function build(stamp: string) {
   const { data, error } = await admin.rpc('backup_export');
@@ -108,18 +134,19 @@ async function run(st: State) {
     const token = await accessToken(st.refresh_token);
     const stamp = viennaDay();
     const { bytes, missing } = await build(stamp);
-    const name = `Familienplaner-Sicherung-${stamp}.zip`;
-    const f = await upload(token, await folder(token, st.folder_id), name, bytes);
-    const warn = missing.length ? `${missing.length} Datei(en) fehlen in der Sicherung, siehe LIESMICH.txt.` : null;
+    const name = `${PREFIX}${stamp}.zip`, dir = await folder(token, st.folder_id);
+    const f = await upload(token, dir, name, bytes);
+    let warn = missing.length ? `${missing.length} Datei(en) fehlen in der Sicherung, siehe LIESMICH.txt.` : null;
+    try { await cleanUp(token, dir, st.keep); } catch (e) { warn ||= 'Gesichert, aber alte Sicherungen konnten nicht aufgeräumt werden. ' + (e as Error).message; }
     await setState({ last_ok: new Date().toISOString(), last_file: name, last_url: f.webViewLink, last_size: bytes.length, last_error: warn, last_error_at: warn ? new Date().toISOString() : null, notified_at: null });
   } catch (e) {
     await setState({ last_error: (e as Error).message, last_error_at: new Date().toISOString() });
     throw e;
   }
 }
-// Bei einer fehlgeschlagenen monatlichen Sicherung einmal im Monat aufs Handy melden
+// Eine fehlgeschlagene Sicherung höchstens einmal pro Woche aufs Handy melden
 async function notify(st: State, why: string) {
-  if (sameMonth(st.notified_at)) return;
+  if (st.notified_at && Date.now() - Date.parse(st.notified_at) < 6.5 * 864e5) return;
   const { data: subs } = await admin.from('push_subs').select('endpoint,p256dh,auth').eq('user_id', st.user_id);
   const { data: keys } = await admin.from('push_config').select('k,v').in('k', ['vapid_public', 'vapid_private']);
   const k = Object.fromEntries((keys || []).map((x) => [x.k, x.v]));
@@ -136,8 +163,8 @@ async function notify(st: State, why: string) {
 async function view() {
   const st = await getState();
   if (!st) return { connected: false };
-  const { last_ok, last_file, last_url, last_size, last_error, folder_id } = st;
-  return { connected: true, last_ok, last_file, last_url, last_size, last_error, folder_url: folder_id && 'https://drive.google.com/drive/folders/' + folder_id };
+  const { last_ok, last_file, last_url, last_size, last_error, folder_id, keep } = st;
+  return { connected: true, keep, last_ok, last_file, last_url, last_size, last_error, folder_url: folder_id && 'https://drive.google.com/drive/folders/' + folder_id };
 }
 
 Deno.serve(async (req) => {
@@ -153,7 +180,7 @@ Deno.serve(async (req) => {
       if (!c?.v || req.headers.get('x-cron') !== c.v) return json({ error: 'forbidden' }, 403);
       const st = await getState();
       if (!st) return json({ skipped: 'not_connected' });
-      if (sameMonth(st.last_ok)) return json({ skipped: 'done' });
+      if (isToday(st.last_ok)) return json({ skipped: 'done' });
       try { await run(st); } catch (e) { await notify(st, (e as Error).message); throw e; }
       return json({ ok: true });
     }
@@ -172,6 +199,9 @@ Deno.serve(async (req) => {
     } else if (action === 'disconnect') {
       const { error: e } = await admin.from('backup_state').delete().eq('id', true);
       if (e) throw new Error('Datenbank: ' + e.message);
+    } else if (action === 'keep') {
+      if (!Number.isInteger(body.keep) || body.keep < 1 || body.keep > 365) return json({ error: 'Ungültige Anzahl.' }, 400);
+      await setState({ keep: body.keep });
     } else if (action !== 'run' && action !== 'status') return json({ error: 'unknown_action' }, 400);
 
     if (action === 'connect' || action === 'run') {

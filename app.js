@@ -327,12 +327,17 @@ async function finishDrive(token) {
   catch (err) { toast('Sicherung: ' + err.message); }
   if (location.hash === '#verwaltung') render(); else location.hash = '#verwaltung';
 }
+function keepSelect(keep) {
+  const sel = h('select', {}, [...new Set([7, 14, 30, 60, keep])].sort((a, b) => a - b).map((n) => { const o = h('option', { value: String(n), text: n + ' Tage' }); if (n === keep) o.selected = true; return o; }));
+  sel.onchange = async () => { try { await backupFn('keep', { keep: +sel.value }); toast('Gespeichert. Aufgeräumt wird bei der nächsten Sicherung.'); } catch (err) { toast(err.message); render(); } };
+  return sel;
+}
 async function backupCard() {
-  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Sicherung' }), h('p', { class: 'sub', text: 'Einmal im Monat auf Google Drive' })));
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Sicherung' }), h('p', { class: 'sub', text: 'Täglich auf Google Drive' })));
   let st; try { st = await backupFn('status'); } catch (err) { card.append(h('p', { class: 'note', text: err.message })); return card; }
   const run = (fn, ok) => async (e) => { e.target.disabled = true; try { await fn(); toast(ok); } catch (err) { toast(err.message); } render(); };
   if (!st.connected) {
-    card.append(h('p', { class: 'note', text: 'Noch nicht eingerichtet. Google fragt nach Zugriff auf Drive: Die App sieht dort nur die Dateien, die sie selbst anlegt.' }),
+    card.append(h('p', { class: 'note', text: 'Noch nicht eingerichtet. Danach sichert die App jede Nacht. Sie sieht in deinem Drive nur die Dateien, die sie selbst anlegt.' }),
       h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', text: 'Google Drive verbinden', onclick: connectDrive })));
     return card;
   }
@@ -341,6 +346,8 @@ async function backupCard() {
     ? ['Letzte Sicherung: ' + new Intl.DateTimeFormat('de-AT', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(st.last_ok)) + ' (' + Math.max(1, Math.round(st.last_size / 1024)).toLocaleString('de-AT') + ' KB). ',
       h('a', { href: st.folder_url || st.last_url, target: '_blank', rel: 'noopener', text: 'In Google Drive öffnen' })]
     : 'Es gibt noch keine Sicherung.'),
+  lab('So viele Tage aufheben', keepSelect(st.keep)),
+  h('p', { class: 'note', text: 'Ältere Sicherungen kommen in den Papierkorb von Google Drive. Die erste Sicherung jedes Monats bleibt immer erhalten.' }),
   h('div', { class: 'btns' },
     h('button', { class: 'btn quiet small', type: 'button', text: 'Jetzt sichern', onclick: run(() => backupFn('run'), 'Sicherung liegt in Google Drive.') }),
     st.last_error ? h('button', { class: 'btn quiet small', type: 'button', text: 'Neu verbinden', onclick: connectDrive }) : null,

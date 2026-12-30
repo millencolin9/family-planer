@@ -1,10 +1,11 @@
--- Monatliche Sicherung auf Google Drive: Zustand, Export und täglicher Aufruf der Edge Function "backup".
--- Die Function sichert höchstens einmal im Monat; der tägliche Aufruf holt eine fehlgeschlagene Sicherung am nächsten Tag nach.
+-- Tägliche Sicherung auf Google Drive: Zustand, Export und täglicher Aufruf der Edge Function "backup".
+-- keep = wie viele Tagessicherungen in Drive bleiben. Die erste Sicherung jedes Monats bleibt zusätzlich immer erhalten.
 create table if not exists public.backup_state (
   id boolean primary key default true check (id),
   user_id uuid not null references auth.users(id) on delete cascade,
   refresh_token text not null,
   folder_id text,
+  keep int not null default 14 check (keep between 1 and 365),
   last_ok timestamptz,
   last_file text,
   last_url text,
