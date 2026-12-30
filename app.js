@@ -216,7 +216,7 @@ async function viewStart() {
     todayBox = todays.length ? h('ul', { class: 'list' }, todays.map(eventRow)) : h('p', { class: 'empty', text: 'Heute steht nichts im Kalender.' });
   } catch (err) {
     if (!(err instanceof NeedGoogle)) throw err;
-    todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: connectGoogle }, icon('cal'), 'Google Kalender verbinden'));
+    todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: () => connectGoogle() }, icon('cal'), 'Google Kalender verbinden'));
   }
   const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : t.key === 'haus' ? haTile() : tile(t)));
   main.replaceChildren(h('div', { class: 'stack' },
@@ -304,7 +304,48 @@ async function googleCard() {
   const { data: ok } = await sb.rpc('has_google_token');
   return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Google Kalender' }), h('p', { class: 'sub', text: 'Deine Verbindung' })),
     h('p', { class: 'note', text: ok ? 'Dauerhaft verbunden. Du musst dich nicht neu anmelden.' : 'Noch nicht dauerhaft verbunden. Nach etwa einer Stunde fragt die App sonst wieder nach Google.' }),
-    ok ? null : h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', onclick: connectGoogle }, icon('cal'), 'Jetzt dauerhaft verbinden')));
+    ok ? null : h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', onclick: () => connectGoogle() }, icon('cal'), 'Jetzt dauerhaft verbinden')));
+}
+
+/* ---------- Sicherung auf Google Drive ---------- */
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file', DRIVE_KEY = 'fp-drive-verbinden';
+async function backupFn(action, extra) {
+  const { data, error } = await sb.functions.invoke('backup', { method: 'POST', body: { action, ...extra } });
+  if (error) throw new Error(await error.context?.json?.().then((j) => j.error).catch(() => null) || 'Die Sicherung ist gerade nicht erreichbar.');
+  return data;
+}
+async function connectDrive() {
+  localStorage.setItem(DRIVE_KEY, String(Date.now()));
+  await connectGoogle({ scopes: GSCOPE + ' ' + DRIVE_SCOPE, login_hint: session.user.email });
+}
+// Nach der Rückkehr von Google: Zugriff an den Server geben, der sofort die erste Sicherung macht.
+async function finishDrive(token) {
+  const started = +localStorage.getItem(DRIVE_KEY); localStorage.removeItem(DRIVE_KEY);
+  if (!started || Date.now() - started > 15 * 60e3) return;
+  toast('Erste Sicherung läuft …');
+  try { await backupFn('connect', { refresh_token: token }); toast('Google Drive ist verbunden, die erste Sicherung liegt dort.'); }
+  catch (err) { toast('Sicherung: ' + err.message); }
+  if (location.hash === '#verwaltung') render(); else location.hash = '#verwaltung';
+}
+async function backupCard() {
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Sicherung' }), h('p', { class: 'sub', text: 'Einmal im Monat auf Google Drive' })));
+  let st; try { st = await backupFn('status'); } catch (err) { card.append(h('p', { class: 'note', text: err.message })); return card; }
+  const run = (fn, ok) => async (e) => { e.target.disabled = true; try { await fn(); toast(ok); } catch (err) { toast(err.message); } render(); };
+  if (!st.connected) {
+    card.append(h('p', { class: 'note', text: 'Noch nicht eingerichtet. Google fragt nach Zugriff auf Drive: Die App sieht dort nur die Dateien, die sie selbst anlegt.' }),
+      h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', text: 'Google Drive verbinden', onclick: connectDrive })));
+    return card;
+  }
+  if (st.last_error) card.append(h('p', { class: 'status', text: st.last_error }));
+  card.append(h('p', { class: 'note' }, st.last_ok
+    ? ['Letzte Sicherung: ' + new Intl.DateTimeFormat('de-AT', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(st.last_ok)) + ' (' + Math.max(1, Math.round(st.last_size / 1024)).toLocaleString('de-AT') + ' KB). ',
+      h('a', { href: st.folder_url || st.last_url, target: '_blank', rel: 'noopener', text: 'In Google Drive öffnen' })]
+    : 'Es gibt noch keine Sicherung.'),
+  h('div', { class: 'btns' },
+    h('button', { class: 'btn quiet small', type: 'button', text: 'Jetzt sichern', onclick: run(() => backupFn('run'), 'Sicherung liegt in Google Drive.') }),
+    st.last_error ? h('button', { class: 'btn quiet small', type: 'button', text: 'Neu verbinden', onclick: connectDrive }) : null,
+    h('button', { class: 'btn quiet small', type: 'button', text: 'Trennen', onclick: (e) => { if (confirm('Keine Sicherungen mehr machen? Vorhandene Sicherungen in Google Drive bleiben.')) run(() => backupFn('disconnect'), 'Sicherung ausgeschaltet.')(e); } })));
+  return card;
 }
 
 /* ---------- Benachrichtigungen ---------- */
@@ -360,7 +401,7 @@ async function pushCard() {
 async function viewVerwaltung() {
   chrome(adult() ? 'Familienverwaltung' : 'Einstellungen', true);
   const cards = [themeCard(), await googleCard(), await pushCard(), tilesCard()];
-  if (admin()) cards.push(await familyCard(), weatherCard(), await haCard());
+  if (admin()) cards.push(await familyCard(), weatherCard(), await haCard(), await backupCard());
   if (adult()) cards.push(linksCard());
   main.replaceChildren(h('div', { class: 'cols' }, cards));
 }
@@ -1327,14 +1368,14 @@ async function viewCalendar() {
     h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Neuer Termin' })), form)));
 }
 
-async function connectGoogle() {
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, scopes: GSCOPE, queryParams: { access_type: 'offline', prompt: 'consent' } } });
+async function connectGoogle({ scopes = GSCOPE, login_hint } = {}) {
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, scopes, queryParams: { access_type: 'offline', prompt: 'consent', ...(login_hint ? { login_hint } : {}) } } });
   if (error) setStatus('Login-Fehler: ' + error.message);
 }
 function viewLogin(msg, reconnect) {
   $('#top').hidden = !reconnect;
   const btn = h('button', { class: 'btn', type: 'button' }, reconnect ? 'Google Kalender verbinden' : 'Mit Google anmelden');
-  btn.onclick = connectGoogle;
+  btn.onclick = () => connectGoogle();
   main.replaceChildren(h('section', { class: 'card login' },
     h('h1', { text: reconnect ? 'Google Kalender' : 'Familienplaner' }),
     h('p', { class: 'lead', text: reconnect ? 'Einmal mit Google verbinden, danach bleibt die Verbindung bestehen.' : 'Nur für unsere Familie.' }),
@@ -1374,12 +1415,12 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 sb.auth.onAuthStateChange((_e, s) => {
   if (s?.provider_token) saveToken(s.provider_token);
-  if (s?.provider_refresh_token) setTimeout(() => saveRefresh(s.provider_refresh_token), 0);
+  if (s?.provider_refresh_token) setTimeout(() => { saveRefresh(s.provider_refresh_token); finishDrive(s.provider_refresh_token); }, 0);
   const changed = (s?.user?.id) !== (session?.user?.id); session = s;
   if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
 });
 session = (await sb.auth.getSession()).data.session;
 if (session?.provider_token && !getToken()) saveToken(session.provider_token);
-if (session?.provider_refresh_token) saveRefresh(session.provider_refresh_token);
+if (session?.provider_refresh_token) { saveRefresh(session.provider_refresh_token); finishDrive(session.provider_refresh_token); }
 if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
 render();
