@@ -12,7 +12,7 @@ import { type Export, readme, restoreSql } from './restore.ts';
 const ORIGINS = ['https://family.castellettodehipf.at', 'https://millencolin9.github.io'];
 const APP = 'https://family.castellettodehipf.at/';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const FOLDER = 'Familienplaner Sicherungen';
+const FOLDER = 'Familienplaner';
 const MAX_FILES = 80 * 1024 * 1024; // mehr passt nicht sicher in den Speicher der Edge Function
 const cors = (origin: string | null) => ({
   'Access-Control-Allow-Origin': origin && ORIGINS.includes(origin) ? origin : ORIGINS[0],

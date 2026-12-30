@@ -17,7 +17,7 @@ Statische Web-App (GitHub Pages) mit Supabase als Backend.
 3. Push auf `main` oder Workflow manuell starten.
 
 ## Sicherung
-Die Edge Function `supabase/functions/backup` legt einmal im Monat ein ZIP in den Google Drive des Admins (Ordner "Familienplaner Sicherungen"): alle Einträge, hochgeladene Dateien und ein fertiges Skript `wiederherstellen.sql`. Zugangsschlüssel sind nicht enthalten.
+Die Edge Function `supabase/functions/backup` legt einmal im Monat ein ZIP in den Google Drive des Admins (Ordner "Familienplaner"): alle Einträge, hochgeladene Dateien und ein fertiges Skript `wiederherstellen.sql`. Zugangsschlüssel sind nicht enthalten.
 - Einmalig: im Google-Cloud-Projekt die [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) einschalten, dann in der App unter Familienverwaltung → Sicherung auf "Google Drive verbinden" tippen.
 - `pg_cron` ruft die Function täglich auf. Sie sichert nur, wenn es im laufenden Monat noch keine Sicherung gibt. Schlägt sie fehl, versucht sie es am nächsten Tag wieder und meldet es per Push.
 - Wiederherstellen: siehe `LIESMICH.txt` im ZIP.
