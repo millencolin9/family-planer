@@ -273,3 +273,14 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .recipe-body ul { list-style: disc; }
 .recipe-body li { display: list-item; padding: 0; border: 0; }
 .recipe-head .meta { white-space: nowrap; flex: none; }
+
+/* Dokumente mit mehreren Seiten */
+.list li.docrow { flex-wrap: wrap; }
+.docrow > .grow-txt { flex: 1 1 0; min-width: 100px; }
+.docact { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.docpages { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; align-items: start; }
+.docpages img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); display: block; }
+.docpages .btn { justify-self: start; }
+.docfind { display: flex; flex-wrap: wrap; gap: 8px; }
+.docfind input { flex: 1 1 200px; min-width: 0; }
+.docfind select { flex: 0 1 auto; }
