@@ -601,10 +601,19 @@ function recipeCard(recipes) {
 }
 
 /* ---------- Gefriertruhe ---------- */
-let fzSearch = '', fzMeat = '';
+let fzSearch = '', fzType = '', fzMeat = '';
 const FZ_UNITS = ['Stk', 'Pkg', 'kg'];
-// Fleischsorten zum Auswählen; das Muster schlägt beim Eintippen des Namens die Sorte vor
-const FZ_MEATS = [['Huhn', /huhn|hühner|hendl|hähnchen|chicken/], ['Schwein', /(?<!wild)schwein/], ['Rind', /(?<!\p{L})rind|beef/u], ['Kalb', /kalb/], ['Fisch', /fisch|lachs|forelle|saibling/], ['Reh', /(?<!\p{L})reh/u]];
+// Vorauswahl und Sorten; das Muster schlägt beim Eintippen des Namens die Sorte vor. Steht nur die Vorauswahl in der Datenbank, ist die Sorte "andere".
+const FZ_KINDS = {
+  Fleisch: [['Huhn', /huhn|hühner|hendl|hähnchen|chicken/], ['Schwein', /(?<!wild)schwein/], ['Rind', /(?<!\p{L})rind|beef/u], ['Kalb', /kalb/], ['Fisch', /fisch|lachs|forelle|saibling/], ['Reh', /(?<!\p{L})reh/u],
+    ['Fleisch', /fleisch|faschiert|wurst|würst|krainer|leberkäs|leberknödel|speck|schinken/]],
+  Vegetarisch: [['Kartoffelprodukte', /pommes|kroketten|wedges|rösti|kartoffel|erdäpfel/], ['Obst', /ribisel|beeren|zwetschk|apfelspalten|marille(?!nknödel)|kirschen|weichsel|rhabarber/], ['Gemüse', /gemüse|fisolen|erbsen|spinat|brokkoli|karotten|zucchini|kohlsprossen|karfiol/],
+    ['Brot & Gebäck', /(?<!\p{L})brot|brot(?!\p{L})|semmeln?(?!\p{L})|weckerl|baguette|gebäck/u]],
+};
+const FZ_ALL = Object.values(FZ_KINDS).flat();
+const fzGroup = (v) => Object.keys(FZ_KINDS).find((g) => g === v || FZ_KINDS[g].some(([k]) => k === v)) || '';
+// Sorten einer Gruppe in fester Reihenfolge, "andere" (= nur die Gruppe) zuletzt
+const fzKinds = (g) => [...FZ_KINDS[g].map(([k]) => k).filter((k) => k !== g), g];
 const FZ_SORTS = {
   alt: ['Älteste zuerst', (a, b) => a.added.localeCompare(b.added) || a.id - b.id],
   neu: ['Neueste zuerst', (a, b) => b.added.localeCompare(a.added) || b.id - a.id],
@@ -618,10 +627,11 @@ const FZ_ANIMALS = [
 // Suppe als Zutat zählt nicht als Tierart des Gerichts
 const animalsIn = (text) => { const t = text.toLowerCase().replace(/(rind|hühner)suppe/g, ''); return FZ_ANIMALS.filter(([, re]) => re.test(t)).map(([k]) => k); };
 // Die eingetragene Fleischsorte zählt vor dem Namen
-const fzAnimal = (it) => (it.meat ? (it.meat === 'Reh' ? 'wild' : it.meat.toLowerCase()) : animalsIn(it.name)[0]);
+const isAnimal = (v) => fzGroup(v) === 'Fleisch' && v !== 'Fleisch';
+const fzAnimal = (it) => (isAnimal(it.meat) ? (it.meat === 'Reh' ? 'wild' : it.meat.toLowerCase()) : fzGroup(it.meat) === 'Vegetarisch' ? undefined : animalsIn(it.name)[0]);
 const sameAnimal = (it, kinds) => { const a = fzAnimal(it); return !a || !kinds.length || kinds.includes(a); };
 // Text für die Stichwörter unten: "Gulasch" mit Sorte Reh wird zu "rehgulasch"
-const fzText = (it) => (it.meat && !animalsIn(it.name).length ? it.meat + it.name : it.name).toLowerCase();
+const fzText = (it) => (isAnimal(it.meat) && !animalsIn(it.name).length ? it.meat + it.name : it.name).toLowerCase();
 // Essensvorschläge: Gericht, Stichwörter, die zu einem Truheninhalt passen, und falls nötig die erlaubten Tierarten
 const FZ_DISHES = [
   ['Spaghetti Bolognese', /faschiert|hackfleisch|bolognese|ragu/], ['Lasagne', /faschiert|hackfleisch|lasagne/], ['Fleischlaberl mit Erdäpfelpüree', /faschiert|hackfleisch|laberl|laibchen/],
@@ -650,12 +660,25 @@ async function viewTruhe() {
   const qty = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', value: 1, inputmode: 'decimal' });
   const unit = h('select', {}, FZ_UNITS.map((u) => h('option', { value: u, text: u })));
   const date = h('input', { type: 'date', value: ymd(new Date()) });
-  const meatSelect = (cur) => h('select', {}, h('option', { value: '', text: 'keine' }), FZ_MEATS.map(([m]) => h('option', { value: m, text: m, selected: m === cur })));
-  const meat = meatSelect('');
+  // Zwei Felder: erst Fleisch oder Vegetarisch, dann die passende Sorte
+  function kindPicker(cur) {
+    const group = h('select', {}, h('option', { value: '', text: 'keine' }), Object.keys(FZ_KINDS).map((g) => h('option', { value: g, text: g })));
+    const kind = h('select', {});
+    const kindLab = lab('Sorte', kind, 'w-meat');
+    const set = (v) => {
+      const g = fzGroup(v);
+      group.value = g; kindLab.hidden = !g;
+      kind.replaceChildren(...(g ? fzKinds(g) : []).map((k) => h('option', { value: k, text: k === g ? 'andere' : k, selected: k === v })));
+    };
+    group.addEventListener('change', () => set(group.value));
+    set(cur || '');
+    return { labels: [lab('Vorauswahl', group, 'w-meat'), kindLab], set, get value() { return group.value && kind.value; }, onchange: (fn) => [group, kind].forEach((x) => x.addEventListener('change', fn)) };
+  }
+  const meat = kindPicker('');
   let meatChosen = false;
-  meat.addEventListener('change', () => { meatChosen = true; });
-  name.addEventListener('input', () => { if (!meatChosen) meat.value = FZ_MEATS.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''; });
-  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), lab('Fleischsorte', meat, 'w-meat'), lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-qty'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+  meat.onchange(() => { meatChosen = true; });
+  name.addEventListener('input', () => { if (!meatChosen) meat.set(FZ_ALL.find(([, re]) => re.test(name.value.toLowerCase()))?.[0] || ''); });
+  const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), meat.labels, lab('Menge', qty, 'w-qty'), lab('Einheit', unit, 'w-qty'), lab('Eingefroren', date, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
   form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('freezer').insert({ name: name.value.trim(), meat: meat.value, qty: fzNum(qty.value) || 1, unit: unit.value, added: date.value || ymd(new Date()) })); });
   const search = h('input', { type: 'search', value: fzSearch, placeholder: 'In der Truhe suchen', 'aria-label': 'In der Truhe suchen' });
   let sort = 'alt';
@@ -663,6 +686,7 @@ async function viewTruhe() {
   const order = h('select', { 'aria-label': 'Sortieren' }, Object.entries(FZ_SORTS).map(([k, [text]]) => h('option', { value: k, text, selected: k === sort })));
   order.addEventListener('change', () => { sort = order.value; try { localStorage.setItem('fp-truhe-sort', sort); } catch {} fill(); });
   const chips = h('div', { class: 'chips' });
+  const kinds = h('div', { class: 'chips' });
   const ul = h('ul', { class: 'list' });
   const ideas = h('div', {});
   const step = (it) => (it.unit === 'kg' ? 0.5 : 1);
@@ -680,11 +704,11 @@ async function viewTruhe() {
   }
   function edit(it, li) {
     const n = h('input', { type: 'text', maxlength: 80, required: true, value: it.name });
-    const k = meatSelect(it.meat);
+    const k = kindPicker(it.meat);
     const m = h('input', { type: 'number', min: 0.1, max: 999, step: 'any', required: true, value: Number(it.qty), inputmode: 'decimal' });
     const u = h('select', {}, FZ_UNITS.map((x) => h('option', { value: x, text: x, selected: x === (it.unit || 'Stk') })));
     const d = h('input', { type: 'date', required: true, value: it.added });
-    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), lab('Fleischsorte', k, 'w-meat'), lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-qty'), lab('Eingefroren', d, 'w-date')], 'Speichern', async () => {
+    inline(li, it.name + ' bearbeiten', [lab('Was', n, 'grow'), ...k.labels, lab('Menge', m, 'w-qty'), lab('Einheit', u, 'w-qty'), lab('Eingefroren', d, 'w-date')], 'Speichern', async () => {
       const name = n.value.trim(); if (!name) { toast('Bitte einen Namen eintragen.'); return; }
       await act(sb.from('freezer').update({ name, meat: k.value, qty: fzNum(m.value) || 0.1, unit: u.value, added: d.value }).eq('id', it.id), 'Gespeichert.');
     });
@@ -731,10 +755,15 @@ async function viewTruhe() {
   }
   function fill() {
     fzSearch = search.value; const s = fzSearch.trim().toLowerCase();
-    const meats = FZ_MEATS.map(([m]) => m).filter((m) => items.some((it) => it.meat === m));
+    const types = Object.keys(FZ_KINDS).filter((g) => items.some((it) => fzGroup(it.meat) === g));
+    if (!types.includes(fzType)) fzType = '';
+    const meats = fzType ? fzKinds(fzType).filter((m) => items.some((it) => it.meat === m)) : [];
     if (!meats.includes(fzMeat)) fzMeat = '';
-    chips.replaceChildren(...(meats.length ? ['', ...meats] : []).map((m) => h('button', { class: 'chip' + (m === fzMeat ? ' on' : ''), type: 'button', 'aria-pressed': String(m === fzMeat), text: m || 'Alle', onclick: () => { fzMeat = m; fill(); } })));
-    const vis = items.filter((it) => (!fzMeat || it.meat === fzMeat) && (!s || `${it.name} ${it.meat || ''}`.toLowerCase().includes(s)));
+    const chip = (text, on, onclick) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text, onclick });
+    chips.replaceChildren(...(types.length ? ['', ...types] : []).map((g) => chip(g || 'Alle', g === fzType, () => { fzType = g; fzMeat = ''; fill(); })));
+    kinds.hidden = meats.length < 2;
+    kinds.replaceChildren(...['', ...meats].map((m) => chip(m ? (m === fzType ? 'andere' : m) : 'Alle Sorten', m === fzMeat, () => { fzMeat = m; fill(); })));
+    const vis = items.filter((it) => (!fzType || fzGroup(it.meat) === fzType) && (!fzMeat || it.meat === fzMeat) && (!s || `${it.name} ${it.meat || ''} ${fzGroup(it.meat)}`.toLowerCase().includes(s)));
     ul.replaceChildren(...(vis.length ? [...vis].sort(FZ_SORTS[sort][1]).map((it) => {
       const m = months(it);
       const meta = [it.meat, it.place, 'eingefroren ' + new Date(it.added + 'T00:00').toLocaleDateString('de-AT', { month: 'short', year: 'numeric' })].filter(Boolean).join(' · ');
@@ -752,7 +781,7 @@ async function viewTruhe() {
   }
   search.addEventListener('input', fill); fill();
   main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Gefriertruhe' }), h('p', { class: 'sub', text: items.length ? `${items.length} ${items.length === 1 ? 'Eintrag' : 'Einträge'}` : '' })),
-    form, h('div', { class: 'fz-tools' }, search, order), chips, ul, ideas));
+    form, h('div', { class: 'fz-tools' }, search, order), chips, kinds, ul, ideas));
 }
 
 /* ---------- Nummern ---------- */
