@@ -1,0 +1,49 @@
+name: Supabase-Ping
+
+# Fragt einmal am Tag die Datenbank an, damit Supabase das Gratis-Projekt
+# nicht nach 7 Tagen ohne Aktivität pausiert.
+on:
+  schedule:
+    - cron: '17 4 * * *' # UTC: 05:17 Winterzeit, 06:17 Sommerzeit
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/supabase-ping.yml']
+
+permissions:
+  actions: write # nur für den letzten Schritt
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Datenbank anfragen
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          # Nur https://host verwenden, auch wenn in der Variable ein Pfad steht (wie in app.js).
+          origin=$(printf '%s' "$SUPABASE_URL" | grep -oE '^https://[^/]+') || { echo '::error::SUPABASE_URL fehlt oder ist ungültig'; exit 1; }
+          # Supabase empfiehlt ein paar Anfragen pro Tag, daher drei.
+          for i in 1 2 3; do
+            code=$(curl -sS --max-time 30 --retry 4 --retry-delay 15 --retry-all-errors \
+              -o antwort.json -w '%{http_code}' \
+              -H "apikey: $SUPABASE_ANON_KEY" "$origin/rest/v1/members?select=id&limit=1")
+            # Ohne Anmeldung darf niemand Daten lesen. Postgres lehnt deshalb mit 42501 ab.
+            # Auch diese Antwort kommt aus der Datenbank, der Ping hat also funktioniert.
+            if [ "$code" = 200 ] || [ "$(jq -r '.code? // empty' antwort.json)" = 42501 ]; then
+              echo "Ping $i: Datenbank hat geantwortet (HTTP $code)"
+            else
+              echo "::error::Ping $i: keine Antwort aus der Datenbank (HTTP $code)"
+              cat antwort.json
+              exit 1
+            fi
+          done
+
+      # GitHub schaltet Zeitpläne in öffentlichen Repos nach 60 Tagen ohne Repo-Aktivität ab.
+      # Erneutes Einschalten setzt diese Frist zurück.
+      - name: Zeitplan aktiv halten
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/supabase-ping.yml/enable"
