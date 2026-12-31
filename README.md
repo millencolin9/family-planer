@@ -7,6 +7,7 @@ Statische Web-App (GitHub Pages) mit Supabase als Backend.
 - `assets/`, `manifest.webmanifest`, `theme.js` – Icons, Home-Bildschirm-App und Dunkelmodus (aus der World4You-Version übernommen)
 - `config.js` – lokale Konfiguration (leer); beim Deploy aus Repo-Variablen erzeugt
 - `.github/workflows/deploy.yml` – deployt bei jedem Push auf `main` zu GitHub Pages
+- `.github/workflows/supabase-ping.yml` – fragt täglich die Datenbank an, damit Supabase das Gratis-Projekt nicht pausiert (Läufe: Repo → Actions → Supabase-Ping)
 - `supabase/migrations/` – Datenbankschema (Mitglieder, Termine, E-Mail-Allowlist) mit Row Level Security. Namen und Adressen werden nur in Supabase gepflegt, nicht im Repo.
 
 ## Einrichtung
