@@ -164,7 +164,7 @@ function openBring(ev) {
 function tile({ key, cls, label, route, href, ic, primary, badge }) {
   const inner = [icon(ic), h('span', { text: label })];
   const a = route ? h('a', { href: '#' + route }, inner) : h('a', { href, target: '_blank', rel: 'noopener', onclick: key === 'bring' ? openBring : null }, inner);
-  return h('li', { class: 'tile t-' + (cls || key) + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
+  return h('li', { 'data-key': key, class: 'tile t-' + (cls || key) + (primary ? ' primary' : '') }, a, badge ? h('span', { class: 'badge', text: String(badge) }) : null);
 }
 function eventRow(e) {
   const time = e.allDay ? 'ganztägig' : `${hm(e.start)}–${hm(e.end)}`;
@@ -228,7 +228,9 @@ async function viewStart() {
     if (!(err instanceof NeedGoogle)) throw err;
     todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: () => connectGoogle() }, icon('cal'), 'Google Kalender verbinden'));
   }
+  await sorting;
   const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length, 'tiles', unread).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : t.key === 'haus' ? haTile() : tile(t)));
+  sortable(tiles, 'tiles');
   main.replaceChildren(h('div', { class: 'stack' },
     tiles,
     h('section', { class: 'card' },
@@ -280,6 +282,87 @@ function orderedTiles(openCount, soonCount, pref = 'tiles', unread = 0) {
   const names = prefs[pref]?.names || {};
   return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, orig: x.label, label: names[x.key] || x.label, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
 }
+// Kachel länger halten und verschieben. Beim Ziehen werden alle nur optisch verschoben, umsortiert wird erst beim Loslassen.
+let sorting = null; // läuft, solange gezogen wird; die Ansichten warten darauf, statt die Kacheln unter dem Finger auszutauschen
+function sortable(ul, pref) {
+  const HOLD = 400, SLOP = 8, EDGE = 80;
+  let press = null, drag = null, lastDrop = 0, touch = false;
+  const release = () => { clearTimeout(press?.timer); press = null; };
+  const unlisten = () => { for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) window.removeEventListener(t, f); };
+  const shift = (el, from, to) => { el.style.transform = from === to ? '' : `translate(${to.x - from.x}px, ${to.y - from.y}px)`; };
+  function lift() {
+    const { li, id, x, y } = press; press = null;
+    if (!ul.isConnected) return unlisten();
+    const items = [...ul.children];
+    const slots = items.map((el) => { const b = el.getBoundingClientRect(); return { x: b.left, y: b.top + scrollY, cx: b.left + b.width / 2, cy: b.top + scrollY + b.height / 2 }; });
+    const from = items.indexOf(li);
+    drag = { li, id, items, slots, from, to: from, x, y, x0: x, y0: y + scrollY, order: items };
+    sorting = new Promise((ok) => { drag.done = ok; });
+    ul.classList.add('sorting'); li.classList.add('lifted');
+    navigator.vibrate?.(15);
+    follow(); requestAnimationFrame(edge);
+  }
+  function follow() {
+    const { li, items, slots, from } = drag, dx = drag.x - drag.x0, dy = drag.y + scrollY - drag.y0;
+    li.style.transform = `translate(${dx}px, ${dy}px) scale(1.06)`;
+    const dist = (s) => Math.hypot(s.cx - slots[from].cx - dx, s.cy - slots[from].cy - dy);
+    const to = slots.reduce((best, s, i) => (dist(s) < dist(slots[best]) ? i : best), drag.to);
+    if (to === drag.to) return;
+    drag.to = to;
+    drag.order = items.filter((el) => el !== li); drag.order.splice(to, 0, li);
+    drag.order.forEach((el, i) => { if (el !== li) shift(el, slots[items.indexOf(el)], slots[i]); });
+  }
+  // Am oberen und unteren Rand mitscrollen, aber nur so weit, wie es Kacheln gibt
+  function edge() {
+    if (!drag || drag.dropped) return;
+    const box = ul.getBoundingClientRect(), low = innerHeight - EDGE;
+    const over = drag.y < EDGE && box.top < EDGE ? drag.y - EDGE : drag.y > low && box.bottom > low ? drag.y - low : 0;
+    if (over) { window.scrollBy(0, Math.max(-12, Math.min(12, over / 5))); follow(); }
+    requestAnimationFrame(edge);
+  }
+  function move(e) {
+    if (press && e.pointerId === press.id) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > SLOP) { release(); unlisten(); }
+    } else if (drag && e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; follow(); }
+  }
+  function up(e) {
+    if (press) { if (e.pointerId === press.id) { release(); unlisten(); } return; }
+    if (!drag || e.pointerId !== drag.id) return;
+    unlisten();
+    const d = drag; d.dropped = true; lastDrop = Date.now();
+    if (e.type === 'pointercancel') { d.to = d.from; d.order = d.items; d.items.forEach((el) => { el.style.transform = ''; }); }
+    d.li.classList.replace('lifted', 'landing');
+    shift(d.li, d.slots[d.from], d.slots[d.to]);
+    setTimeout(() => {
+      ul.classList.remove('sorting'); d.li.classList.remove('landing');
+      d.items.forEach((el) => { el.style.transform = ''; });
+      if (d.to !== d.from) {
+        ul.append(...d.order);
+        // Ausgeblendete Kacheln behalten ihren Platz in der Reihenfolge
+        const keys = d.order.map((el) => el.dataset.key), shownKeys = new Set(keys);
+        const order = orderedTiles(0, 0, pref).map((t) => (shownKeys.has(t.key) ? keys.shift() : t.key));
+        setPref(pref, { ...prefs[pref], order });
+      }
+      drag = null; sorting = null; d.done();
+    }, 180);
+  }
+  ul.addEventListener('pointerdown', (e) => {
+    touch = e.pointerType !== 'mouse';
+    if (press) { release(); unlisten(); return; } // zweiter Finger: zoomen, nicht ziehen
+    const li = e.target.closest('.tile');
+    if (drag || !li || e.button) return;
+    press = { li, id: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(lift, HOLD) };
+    for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) window.addEventListener(t, f);
+  });
+  // Solange gezogen wird, darf die Seite nicht mit dem Finger scrollen
+  ul.addEventListener('touchmove', (e) => { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
+  // Link-Vorschau und Link-Ziehen des Browsers kämen dem Halten in die Quere; der Rechtsklick mit der Maus bleibt
+  ul.addEventListener('contextmenu', (e) => { if (touch) e.preventDefault(); });
+  ul.addEventListener('dragstart', (e) => e.preventDefault());
+  // Loslassen nach dem Ziehen soll die Kachel nicht öffnen
+  ul.addEventListener('click', (e) => { if (drag || Date.now() - lastDrop < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
+  return ul;
+}
 
 /* ---------- Wetter ---------- */
 const WX_ICON = (c) => c === 0 || c === 1 ? 'sun' : c <= 3 || c === 45 || c === 48 ? 'cloud' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'flake' : c >= 95 ? 'bolt' : 'rain';
@@ -305,7 +388,7 @@ async function loadWeather() {
     W = { station, link: 'https://www.wunderground.com/dashboard/pws/' + station, current: cur, today: day(0), tomorrow: day(1) };
   } catch { if (!W) W = { error: true }; }
   wAt = Date.now(); wLoading = false;
-  if (!location.hash || location.hash === '#start') { const el = document.querySelector('.tile.wx'); if (el) el.replaceWith(weatherTile()); }
+  if (!location.hash || location.hash === '#start') { document.querySelector('.tile.t-wetter')?.replaceChildren(...weatherTile().childNodes); }
 }
 function weatherTile() {
   loadWeather();
@@ -319,7 +402,7 @@ function weatherTile() {
   }
   const a = h('a', { href, target: '_blank', rel: 'noopener', title: W?.current?.source === 'station' ? 'Deine Wetterstation ' + W.station : 'Vorhersage (Open-Meteo)' },
     h('span', { class: 'wx-top' }, icon(W?.current ? WX_ICON(W.current.code) : 'cloud'), h('strong', { class: 'wx-now', text: big })), h('span', { class: 'wx-sub', text: sub }));
-  return h('li', { class: 'tile wx t-wetter' }, a);
+  return h('li', { class: 'tile wx t-wetter', 'data-key': 'wetter' }, a);
 }
 
 /* ---------- Verwaltung ---------- */
@@ -468,7 +551,8 @@ function tilesCard(pref = 'tiles') {
     return li;
   }));
   const [title, sub] = pref === 'tiles' ? ['Ansicht ändern', 'Kacheln umbenennen, anordnen und ausblenden, nur für dich'] : ['Kacheln unter Essen', 'Umbenennen, anordnen und ausblenden, nur für dich'];
-  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: title }), h('p', { class: 'sub', text: sub })), ul);
+  return h('section', { class: 'card' }, h('header', {}, h('h2', { text: title }), h('p', { class: 'sub', text: sub })), ul,
+    h('p', { class: 'note', text: `Schneller geht es direkt ${pref === 'tiles' ? 'am Start' : 'auf der Seite Essen'}: Kachel länger halten und an die neue Stelle ziehen.` }));
 }
 const ROLES = { admin: 'Admin', eltern: 'Eltern', kind: 'Kind' };
 async function familyCard() {
@@ -568,9 +652,10 @@ let mealWeek = 0;
 async function viewEssen() {
   chrome('Essen', true);
   const meal = await q(sb.from('meals').select('text').eq('day', ymd(new Date())).maybeSingle());
+  await sorting;
   const tiles = orderedTiles(0, 0, 'essenTiles').filter((t) => !t.hidden);
   main.replaceChildren(h('div', { class: 'stack' },
-    tiles.length ? h('ul', { class: 'tiles' }, tiles.map(tile)) : h('p', { class: 'empty', text: 'Alle Kacheln sind ausgeblendet. Einblenden kannst du sie in der Verwaltung unter "Kacheln unter Essen".' }),
+    tiles.length ? sortable(h('ul', { class: 'tiles' }, tiles.map(tile)), 'essenTiles') : h('p', { class: 'empty', text: 'Alle Kacheln sind ausgeblendet. Einblenden kannst du sie in der Verwaltung unter "Kacheln unter Essen".' }),
     h('section', { class: 'card' }, h('p', { class: 'sub' }, icon('food'), ' Heute: ', h('strong', { text: meal?.text || 'noch offen' })))));
 }
 const TO_ESSEN = ['essen', 'Essen'];
@@ -2000,7 +2085,7 @@ function haSummary(states) {
   return { inside, open, lights };
 }
 function haTile() {
-  const t = h('li', { class: 'tile wx t-haus' });
+  const t = h('li', { class: 'tile wx t-haus', 'data-key': 'haus' });
   const fill = (big, sub) => t.replaceChildren(h('a', { href: '#haus' }, h('span', { class: 'wx-top' }, icon('home'), h('strong', { class: 'wx-now', text: big })), h('span', { class: 'wx-sub', text: sub })));
   fill('…', 'Zuhause');
   haStates().then((d) => {

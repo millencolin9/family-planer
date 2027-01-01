@@ -172,6 +172,10 @@ body.setup form { display: flex; flex-direction: column; gap: 12px; }
 .wx-sub { font-size: .8rem; font-weight: 500; color: var(--muted, inherit); line-height: 1.25; }
 
 /* Kacheln anordnen */
+.tile > a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
+.tile.lifted, .tile.landing { z-index: 5; }
+.tile.lifted > a { border-color: var(--tc, var(--accent)); box-shadow: 0 10px 26px rgb(0 0 0 / .28); cursor: grabbing; }
+@media (prefers-reduced-motion: no-preference) { .tiles.sorting .tile:not(.lifted) { transition: transform .18s ease; } }
 .tile.arr { background: var(--accent-soft); border: 1px dashed var(--accent); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 98px; }
 .tile.arr.off { opacity: .55; }
 .arr-face { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-weight: 600; min-width: 0; }
