@@ -929,18 +929,30 @@ function shopRows() {
   for (const [key, p] of Object.entries(shop?.pend || {})) { if (p.del) delete rows[key]; else rows[key] = { note: '', dept: 'Sonstiges', open: true, ...rows[key], ...p }; }
   return Object.values(rows);
 }
+// Mehrere Listen: shopList ist die gerade offene, gemerkt je Gerät
+const SHOP_MAIN = { id: 'einkauf', name: 'Einkaufen' };
+let shopList = SHOP_MAIN.id;
+try { shopList = localStorage.getItem('fp-einkauf-liste') || shopList; } catch {}
+const shopLists = () => (shop?.lists?.length ? shop.lists : [SHOP_MAIN]);
+const shopListOf = (r) => r.list || SHOP_MAIN.id;
+const shopHere = () => shopRows().filter((r) => shopListOf(r) === shopList);
+const shopId = (name, list = shopList) => (list === SHOP_MAIN.id ? '' : list + ':') + shopKey(name);
+function shopOpenList(id) {
+  shopList = id; try { localStorage.setItem('fp-einkauf-liste', id); } catch {}
+  shopDraw();
+}
 const shopRow = (key) => shopRows().find((r) => r.key === key);
 function shopChange(key, change) {
   shop ||= { rows: {}, pend: {} };
   const old = shop.pend[key];
   // Immer ein neues Objekt: daran erkennt shopSend, ob sich beim Senden noch etwas geändert hat
-  shop.pend[key] = change ? { ...(old?.del ? {} : old), key, name: shopRow(key)?.name, ...change } : { del: true };
+  shop.pend[key] = change ? { ...(old?.del ? {} : old), key, name: shopRow(key)?.name, list: shopList, ...change } : { del: true };
   shopSave(); shopDraw(); shopSync();
 }
 function shopAdd(name, note) {
   name = name.trim().replace(/\s+/g, ' ').slice(0, 60);
   if (!name) return;
-  const key = shopKey(name), known = shopRow(key);
+  const key = shopId(name), known = shopRow(key);
   shopChange(key, { name: known?.name || name, dept: known?.dept || shopFind(name)?.dept || 'Sonstiges', open: true, note: note || (known?.open ? known.note : '') });
 }
 const shopToggle = (r) => shopChange(r.key, r.open ? { open: false, bought_at: new Date().toISOString() } : { open: true, note: '' });
@@ -965,9 +977,11 @@ function shopSync() {
   shopBusy = (async () => {
     try {
       if (shop) await shopSend();
-      const rows = await q(sb.from('shopping').select('key,name,note,dept,open,bought_at').abortSignal(AbortSignal.timeout(15e3)));
+      const [rows, lists] = await Promise.all([
+        q(sb.from('shopping').select('key,list,name,note,dept,open,bought_at').abortSignal(AbortSignal.timeout(15e3))),
+        q(sb.from('shopping_lists').select('id,name').order('created_at').abortSignal(AbortSignal.timeout(15e3)))]);
       if (!session) return;
-      shop = { pend: shop?.pend || {}, rows: Object.fromEntries(rows.map((r) => [r.key, r])) };
+      shop = { lists, pend: shop?.pend || {}, rows: Object.fromEntries(rows.map((r) => [r.key, r])) };
       shopOffline = false; shopSave();
     } catch (err) {
       shopOffline = isOffline(err);
@@ -980,7 +994,8 @@ function shopSync() {
 function shopLive(on) {
   if (!on) { if (shopChannel) sb.removeChannel(shopChannel); clearInterval(shopPoll); shopChannel = shopPoll = null; return; }
   if (shopPoll || !session) return;
-  shopChannel = sb.channel('einkauf').on('postgres_changes', { event: '*', schema: 'public', table: 'shopping' }, () => shopSync()).subscribe();
+  shopChannel = sb.channel('einkauf').on('postgres_changes', { event: '*', schema: 'public', table: 'shopping' }, () => shopSync())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_lists' }, () => shopSync()).subscribe();
   // Falls die Live-Verbindung abreißt, und um nach einem Funkloch nachzureichen
   shopPoll = setInterval(() => { if (!document.hidden) shopSync(); }, 20e3);
 }
@@ -992,19 +1007,19 @@ function viewEinkauf() {
     const name = h('input', { type: 'text', maxlength: 60, required: true, autocomplete: 'off', placeholder: 'z. B. Milch', enterkeyhint: 'done' });
     const note = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'z. B. 2 l', enterkeyhint: 'done' });
     const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), lab('Menge oder Notiz', note, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
-    const ui = shopUi = { name, note, count: h('p', { class: 'sub' }), sugg: h('div', { class: 'chips' }), list: h('div', { class: 'stack' }) };
+    const ui = shopUi = { name, note, title: h('h2', {}), count: h('p', { class: 'sub' }), lists: h('div', { class: 'chips shop-lists' }), sugg: h('div', { class: 'chips' }), list: h('div', { class: 'stack' }) };
     const add = (text) => { shopAdd(text, note.value.trim()); name.value = note.value = ''; shopSuggest(); name.focus(); };
     form.addEventListener('submit', (e) => { e.preventDefault(); add(name.value); });
     name.addEventListener('input', shopSuggest);
     ui.add = add;
-    ui.card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Einkaufsliste' }), ui.count), form, ui.sugg, ui.list);
+    ui.card = h('section', { class: 'card' }, ui.lists, h('header', {}, ui.title, ui.count), form, ui.sugg, ui.list);
     main.replaceChildren(ui.card);
   }
   shopDraw(); shopLive(true); shopSync();
 }
 function shopSuggest() {
-  const s = shopKey(shopUi.name.value), rows = shopRows(), open = new Set(rows.filter((r) => r.open).map((r) => r.key));
-  const all = new Map([...SHOP_CATALOG, ...rows].map((x) => [x.key, x.name]));
+  const s = shopKey(shopUi.name.value), open = new Set(shopHere().filter((r) => r.open).map((r) => shopKey(r.name)));
+  const all = new Map([...SHOP_CATALOG, ...shopRows()].map((x) => [shopKey(x.name), x.name]));
   const hits = s ? [...all].filter(([k]) => k.includes(s) && !open.has(k)).sort(([a], [b]) => (b.startsWith(s) - a.startsWith(s)) || a.localeCompare(b, 'de')).slice(0, 6) : [];
   shopUi.sugg.hidden = !hits.length;
   shopUi.sugg.replaceChildren(...hits.map(([, n]) => h('button', { class: 'chip', type: 'button', text: `${shopSym(n)} ${n}`, onclick: () => shopUi.add(n) })));
@@ -1019,7 +1034,16 @@ function shopTile(r) {
 let shopCatalogOpen = false;
 function shopDraw() {
   if (!shopUi?.card.isConnected) return;
-  const rows = shopRows(), open = rows.filter((r) => r.open), n = shopPending();
+  const lists = shopLists();
+  if (!lists.some((l) => l.id === shopList)) shopList = SHOP_MAIN.id;
+  const rows = shopHere(), open = rows.filter((r) => r.open), n = shopPending(), everywhere = shopRows().filter((r) => r.open);
+  const list = lists.find((l) => l.id === shopList) || SHOP_MAIN;
+  shopUi.title.textContent = list.name;
+  shopUi.lists.replaceChildren(...lists.map((l) => {
+    const c = everywhere.filter((r) => shopListOf(r) === l.id).length, on = l.id === list.id;
+    return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text: l.name + (c ? ` (${c})` : ''), onclick: () => shopOpenList(l.id) });
+  }), h('button', { class: 'iconbtn', type: 'button', title: 'Neue Liste', 'aria-label': 'Neue Liste', onclick: () => shopListEdit(null) }, icon('plus')),
+  ...(adult() ? [h('button', { class: 'iconbtn', type: 'button', title: 'Liste bearbeiten', 'aria-label': `Liste ${list.name} bearbeiten`, onclick: () => shopListEdit(list) }, icon('edit'))] : []));
   shopUi.count.textContent = (shop ? `${open.length} offen` : '') + (shopOffline || !session ? ' · kein Empfang' + (n ? `, ${n} ${n === 1 ? 'Änderung wird' : 'Änderungen werden'} nachgereicht` : '') : '');
   const byName = (a, b) => a.name.localeCompare(b.name, 'de');
   const grid = (list) => h('ul', { class: 'shop-grid' }, list.map(shopTile));
@@ -1027,8 +1051,8 @@ function shopDraw() {
   const recent = rows.filter((r) => !r.open).sort((a, b) => (b.bought_at || '').localeCompare(a.bought_at || '')).slice(0, 24);
   const catalog = h('details', { class: 'shop-cat', open: shopCatalogOpen }, h('summary', { text: 'Aus dem Katalog wählen' }),
     depts.filter((d) => SHOP_DEPTS[d][1]).map((d) => [h('p', { class: 'grp', text: d }), h('div', { class: 'chips' }, SHOP_CATALOG.filter((c) => c.dept === d).map((c) => {
-      const on = open.some((r) => r.key === c.key);
-      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text: `${c.sym} ${c.name}`, onclick: () => (on ? shopToggle(shopRow(c.key)) : shopAdd(c.name)) });
+      const on = open.some((r) => shopKey(r.name) === c.key);
+      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text: `${c.sym} ${c.name}`, onclick: () => (on ? shopToggle(shopRow(shopId(c.name))) : shopAdd(c.name)) });
     }))]));
   catalog.addEventListener('toggle', () => { shopCatalogOpen = catalog.open; });
   shopUi.list.replaceChildren(...[
@@ -1038,16 +1062,61 @@ function shopDraw() {
     shop && catalog].filter(Boolean));
   shopSuggest();
 }
+function shopDialog(label, form) {
+  const dlg = h('dialog', { class: 'card shop-dlg', 'aria-label': label }, form);
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg); dlg.showModal();
+  return dlg;
+}
 function shopEdit(r) {
   const note = h('input', { type: 'text', maxlength: 60, value: r.note, placeholder: 'z. B. 2 l' });
   const dept = h('select', {}, Object.keys(SHOP_DEPTS).map((d) => h('option', { value: d, text: d, selected: d === r.dept })));
-  const dlg = h('dialog', { class: 'card shop-dlg', 'aria-label': r.name + ' bearbeiten' });
-  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: r.name }), r.open && lab('Menge oder Notiz', note, 'full'), lab('Abteilung', dept, 'full'),
+  const from = shopListOf(r), list = h('select', {}, shopLists().map((l) => h('option', { value: l.id, text: l.name, selected: l.id === from })));
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: r.name }), r.open && lab('Menge oder Notiz', note, 'full'), lab('Abteilung', dept, 'full'), shopLists().length > 1 && lab('Liste', list, 'full'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'submit', text: 'Speichern' }), h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() }),
       h('button', { class: 'btn quiet', type: 'button', text: 'Löschen', onclick: () => { dlg.close(); shopChange(r.key, null); } })));
-  form.addEventListener('submit', (e) => { e.preventDefault(); dlg.close(); shopChange(r.key, { dept: dept.value, ...(r.open ? { note: note.value.trim() } : {}) }); });
-  dlg.addEventListener('close', () => dlg.remove());
-  dlg.append(form); document.body.append(dlg); dlg.showModal();
+  form.addEventListener('submit', (e) => {
+    e.preventDefault(); dlg.close();
+    const change = { list: list.value, dept: dept.value, ...(r.open ? { note: note.value.trim() } : {}) };
+    if (list.value === from) { shopChange(r.key, change); return; }
+    // Verschieben: in der neuen Liste eintragen, in der alten löschen
+    shopChange(shopId(r.name, list.value), { ...change, name: r.name, open: r.open, bought_at: r.bought_at || null });
+    shopChange(r.key, null);
+    toast(`${r.name} ist jetzt auf der Liste "${shopLists().find((l) => l.id === list.value)?.name}".`);
+  });
+  const dlg = shopDialog(r.name + ' bearbeiten', form);
+}
+// Listen anlegen, umbenennen und löschen geht nur mit Empfang
+function shopListEdit(l) {
+  const name = h('input', { type: 'text', maxlength: 30, required: true, value: l?.name, placeholder: 'z. B. Baumarkt' });
+  const run = async (promise, done) => {
+    const { error } = await promise;
+    if (error) { toast(isOffline(error) ? 'Dafür braucht es Empfang.' : 'Das hat nicht geklappt: ' + error.message); return; }
+    dlg.close(); done(); shopSave(); shopDraw(); shopSync();
+  };
+  let sure = false;
+  const del = h('button', { class: 'btn quiet', type: 'button', text: 'Liste löschen', onclick: () => {
+    const n = shopRows().filter((r) => r.open && shopListOf(r) === l.id).length;
+    if (!sure) { sure = true; del.textContent = n ? `Wirklich löschen? Noch ${n} offen` : 'Wirklich löschen?'; return; }
+    run(sb.from('shopping_lists').delete().eq('id', l.id), () => {
+      shop.lists = shopLists().filter((x) => x.id !== l.id);
+      for (const r of shopRows()) if (shopListOf(r) === l.id) { delete shop.rows[r.key]; delete shop.pend[r.key]; }
+      shopOpenList(SHOP_MAIN.id);
+    });
+  } });
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: l ? 'Liste bearbeiten' : 'Neue Liste' }), lab('Name', name, 'full'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'submit', text: l ? 'Speichern' : 'Anlegen' }), h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() }), l && l.id !== SHOP_MAIN.id && del));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = name.value.trim(); if (!text) return;
+    if (shopLists().some((x) => x.id !== l?.id && x.name.toLowerCase() === text.toLowerCase())) { toast(`Die Liste "${text}" gibt es schon.`); return; }
+    if (l) run(sb.from('shopping_lists').update({ name: text }).eq('id', l.id), () => { shop.lists = shopLists().map((x) => (x.id === l.id ? { ...x, name: text } : x)); });
+    else {
+      const id = crypto.randomUUID().slice(0, 8);
+      run(sb.from('shopping_lists').insert({ id, name: text }), () => { shop ||= { rows: {}, pend: {} }; shop.lists = [...shopLists(), { id, name: text }]; shopOpenList(id); });
+    }
+  });
+  const dlg = shopDialog(l ? 'Liste bearbeiten' : 'Neue Liste', form);
 }
 
 /* ---------- Kundenkarten ---------- */
@@ -2147,7 +2216,7 @@ async function render() {
   const hash = location.hash;
   if (hash !== '#einkauf') shopLive(false);
   // Braucht kein Netz und wartet deshalb auf nichts
-  else if (session || (shop && !signedOut)) { setStatus(''); viewEinkauf(); if (session && !me) loadBase().then(() => { if (location.hash === hash) chrome('Einkaufsliste', TO_ESSEN); }, () => {}); return; }
+  else if (session || (shop && !signedOut)) { setStatus(''); viewEinkauf(); if (session && !me) loadBase().then(() => { if (location.hash === hash) { chrome('Einkaufsliste', TO_ESSEN); shopDraw(); } }, () => {}); return; }
   if (hash === '#karten' && (session || (cards && !signedOut))) { setStatus(''); viewKarten(); if (session && !me) loadBase().then(() => { if (location.hash === hash) { chrome('Kundenkarten', cardsBack); cardsDraw(); } }, () => {}); return; }
   if (onDevice() && !navigator.onLine) return viewOffline();
   if (rendering) return; rendering = true;
