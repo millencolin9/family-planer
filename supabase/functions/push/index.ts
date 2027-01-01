@@ -2,6 +2,7 @@
 // action "key": öffentlicher VAPID-Schlüssel (wird beim ersten Aufruf erzeugt und in push_config gespeichert)
 // action "test": Testnachricht an die eigenen Geräte
 // action "cron": stündlich von pg_cron; 7 Uhr Tagesüberblick, 18 Uhr offene Ämtchen für die Kinder (Zeit Wien)
+// action "chat": vom Datenbank-Trigger bei jeder Chat-Nachricht; geht an alle außer dem Absender
 import webpush from 'npm:web-push@3.6.7';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -105,6 +106,16 @@ async function evening(today: string) {
   return n;
 }
 
+async function chat(id: string) {
+  const { data: m } = await admin.from('chat_messages').select('user_id,body,members(name)').eq('id', id).maybeSingle();
+  if (!m) return 0;
+  const name = (m.members as unknown as { name: string } | null)?.name || 'Familie';
+  const body = m.body.length > 160 ? m.body.slice(0, 159) + '…' : m.body;
+  const to = (await recipients()).filter((r) => r.id !== m.user_id);
+  const sent = await Promise.all(to.map((r) => sendTo(r.id, { title: name, body, url: APP + '#chat', tag: 'chat-' + id })));
+  return sent.reduce((a, b) => a + b, 0);
+}
+
 Deno.serve(async (req) => {
   const headers = { ...cors(req.headers.get('origin')), 'Content-Type': 'application/json' };
   if (req.method === 'OPTIONS') return new Response('ok', { headers });
@@ -112,10 +123,11 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({}));
   const action = body.action || 'key';
 
-  if (action === 'cron') {
+  if (action === 'cron' || action === 'chat') {
     const token = await cfg('cron');
     if (!token || req.headers.get('x-cron') !== token) return json({ error: 'forbidden' }, 403);
     await vapid();
+    if (action === 'chat') return json({ sent: await chat(String(body.id)) });
     const { day, hour } = vienna();
     if (hour === 7) return json({ morning: await morning(day) });
     if (hour === 18) return json({ evening: await evening(day) });
