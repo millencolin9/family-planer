@@ -10,6 +10,8 @@ const ICONS = {
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   card: '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M7 9.5v5M10 9.5v5M12.5 9.5v5M15 9.5v5M17.5 9.5v5"/>',
   camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/>',
+  chat: '<path d="M4 5.5h16v11H11l-4.5 3.5v-3.5H4z"/><path d="M8 9.5h8M8 12.5h5"/>',
+  send: '<path d="M4 12l16-7.5-5 15.5-3.5-6.5zM11.5 13.5L20 4.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -208,10 +210,11 @@ let bdToday = [];
 async function viewStart() {
   chrome(greeting(), false);
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const [openTodos, meal, bdays] = await Promise.all([
+  const [openTodos, meal, bdays, unread] = await Promise.all([
     q(sb.from('todos').select('id', { count: 'exact', head: false }).eq('done', false)),
     q(sb.from('meals').select('text').eq('day', ymd(today)).maybeSingle()),
     loadBirthdays().catch(() => []),
+    chatUnread().catch(() => 0),
   ]);
   const soon = upcoming(bdays, 14);
   bdToday = soon.filter((x) => x.o.inDays === 0 && x.b.kind === 'Geburtstag').map((x) => x.b.name.split(' ')[0]);
@@ -225,7 +228,7 @@ async function viewStart() {
     if (!(err instanceof NeedGoogle)) throw err;
     todayBox = h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: () => connectGoogle() }, icon('cal'), 'Google Kalender verbinden'));
   }
-  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : t.key === 'haus' ? haTile() : tile(t)));
+  const tiles = h('ul', { class: 'tiles' }, orderedTiles(openTodos.length, soon.length, 'tiles', unread).filter((t) => !t.hidden).map((t) => t.key === 'wetter' ? weatherTile() : t.key === 'haus' ? haTile() : tile(t)));
   main.replaceChildren(h('div', { class: 'stack' },
     tiles,
     h('section', { class: 'card' },
@@ -238,10 +241,11 @@ async function viewStart() {
 }
 
 /* ---------- Kacheln ---------- */
-function allTiles(openCount, soonCount) {
+function allTiles(openCount, soonCount, unread) {
   const t = [
     { key: 'gnew', label: 'Kalender', route: 'kalender', ic: 'cal' },
     { key: 'todo', label: 'To-do', route: 'todo', ic: 'check', badge: openCount || null },
+    { key: 'chat', label: 'Chat', route: 'chat', ic: 'chat', badge: unread || null },
     { key: 'stundenplan', label: 'Stundenplan', route: 'stundenplan', ic: 'grid' },
     { key: 'essen', label: 'Essen', route: 'essen', ic: 'food' },
     { key: 'karten', label: 'Kundenkarten', route: 'karten', ic: 'card' },
@@ -270,8 +274,8 @@ function essenTiles() {
   ].filter(Boolean);
 }
 // Reihenfolge, Namen und Ausblenden je Person: prefs.tiles für den Start, prefs.essenTiles für Essen
-function orderedTiles(openCount, soonCount, pref = 'tiles') {
-  const t = pref === 'tiles' ? allTiles(openCount, soonCount) : essenTiles(), order = prefs[pref]?.order || [], hidden = prefs[pref]?.hidden || [];
+function orderedTiles(openCount, soonCount, pref = 'tiles', unread = 0) {
+  const t = pref === 'tiles' ? allTiles(openCount, soonCount, unread) : essenTiles(), order = prefs[pref]?.order || [], hidden = prefs[pref]?.hidden || [];
   const pos = (k) => { const i = order.indexOf(k); return i < 0 ? 1000 + t.findIndex((x) => x.key === k) : i; };
   const names = prefs[pref]?.names || {};
   return t.sort((a, b) => pos(a.key) - pos(b.key)).map((x) => ({ ...x, orig: x.label, label: names[x.key] || x.label, hidden: x.key !== 'verwaltung' && hidden.includes(x.key) }));
@@ -415,8 +419,8 @@ async function pushCard() {
   const reg = await swReady; const sub = reg && await reg.pushManager.getSubscription();
   const run = (fn, ok) => async (e) => { e.target.disabled = true; try { await fn(); if (ok) toast(ok); } catch (err) { toast(err.message || String(err)); } render(); };
   card.append(h('p', { class: 'note', text: adult()
-    ? 'Um 7 Uhr kommt ein kurzer Überblick: Geburtstage, fällige To-dos und das Essen. Nur wenn etwas ansteht.'
-    : 'Um 7 Uhr kommt ein Überblick, um 18 Uhr eine Erinnerung an offene Ämtchen.' }),
+    ? 'Um 7 Uhr kommt ein kurzer Überblick: Geburtstage, fällige To-dos und das Essen. Nur wenn etwas ansteht. Dazu kommt jede neue Nachricht im Chat.'
+    : 'Um 7 Uhr kommt ein Überblick, um 18 Uhr eine Erinnerung an offene Ämtchen. Dazu kommt jede neue Nachricht im Chat.' }),
   h('div', { class: 'btns' }, sub
     ? [h('button', { class: 'btn quiet small', type: 'button', text: 'Test senden', onclick: run(async () => { const r = await pushFn('test'); if (!r.sent) throw new Error('Kein Gerät erreicht. Schalte die Benachrichtigungen aus und wieder ein.'); }, 'Test gesendet.') }),
       h('button', { class: 'btn quiet small', type: 'button', text: 'Ausschalten', onclick: run(pushOff, 'Benachrichtigungen aus.') })]
@@ -529,11 +533,13 @@ function linksCard() {
 
 /* ---------- To-do ---------- */
 let todoFilter = 0;
+// Kinder können Aufgaben nur für sich selbst oder für alle eintragen
+const todoWho = () => h('select', {}, h('option', { value: '', text: 'Alle' }), members.filter((m) => adult() || m.id === me.member_id).map((m) => h('option', { value: String(m.id), text: m.name })));
 async function viewTodo() {
   chrome('To-do', true);
   const todos = await q(sb.from('todos').select('*').order('done').order('due', { nullsFirst: false }).order('id'));
   const title = h('input', { type: 'text', maxlength: 120, required: true, placeholder: 'z. B. Zimmer aufräumen' });
-  const who = h('select', {}, h('option', { value: '', text: 'Alle' }), members.filter((m) => adult() || m.id === me.member_id).map((m) => h('option', { value: String(m.id), text: m.name })));
+  const who = todoWho();
   const due = h('input', { type: 'date' });
   const form = h('form', { class: 'row' }, lab('Aufgabe', title, 'grow'), lab('Wer', who, 'grow'), lab('Bis', due, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
   form.addEventListener('submit', (e) => { e.preventDefault(); act(sb.from('todos').insert({ title: title.value.trim(), member_id: who.value ? +who.value : null, due: due.value || null })); });
@@ -1117,6 +1123,171 @@ function shopListEdit(l) {
     }
   });
   const dlg = shopDialog(l ? 'Liste bearbeiten' : 'Neue Liste', form);
+}
+
+/* ---------- Chat ---------- */
+// Nur Text; der Server löscht Nachrichten nach 60 Tagen. chatOut sind eigene Nachrichten, die noch nicht angekommen sind.
+const CHAT_PAGE = 50, CHAT_MAX = 2000;
+let chatRows = null, chatMore = false, chatOut = [], chatUi = null, chatChannel = null, chatPoll = null, chatBusy = null, chatAgain = false, chatSending = false, chatReadAt = null;
+function chatForget() { chatRows = null; chatOut = []; chatUi = null; chatReadAt = null; chatMore = false; }
+const chatQuery = () => sb.from('chat_messages').select('id,user_id,member_id,body,created_at').order('created_at', { ascending: false }).limit(CHAT_PAGE).abortSignal(AbortSignal.timeout(15e3));
+// Bis wohin gelesen wurde, steht in prefs und gilt damit auf allen Geräten der Person
+async function chatUnread() {
+  const read = await q(sb.from('prefs').select('v').eq('k', 'chatRead').maybeSingle());
+  let query = sb.from('chat_messages').select('id', { count: 'exact', head: true }).neq('user_id', session.user.id);
+  if (read) query = query.gt('created_at', read.v);
+  const { count, error } = await query;
+  if (error) throw error;
+  return count;
+}
+async function chatMarkRead() {
+  const last = chatRows?.at(-1)?.created_at;
+  if (!last || last === chatReadAt || document.hidden || location.hash !== '#chat') return;
+  chatReadAt = last;
+  const { error } = await sb.from('prefs').upsert({ user_id: session.user.id, k: 'chatRead', v: last });
+  if (error) chatReadAt = null;
+  const reg = await swReady;
+  for (const n of await reg?.getNotifications?.() || []) if (n.tag?.startsWith('chat-')) n.close();
+}
+// Holt die neuesten Nachrichten und behält ältere, die schon geladen sind
+function chatSync() {
+  if (!session) return;
+  if (chatBusy) { chatAgain = true; return; }
+  const user = session.user.id;
+  chatBusy = (async () => {
+    try {
+      const rows = (await q(chatQuery())).reverse();
+      if (session?.user.id !== user) return;
+      const full = rows.length === CHAT_PAGE, known = new Set((chatRows || []).map((m) => m.id));
+      // Ohne Überschneidung fehlt etwas dazwischen: dann neu beginnen statt eine Lücke zu zeigen
+      const keep = full && rows.some((m) => known.has(m.id)) ? chatRows.filter((m) => Date.parse(m.created_at) < Date.parse(rows[0].created_at)) : [];
+      if (!keep.length) chatMore = full;
+      chatRows = [...keep, ...rows];
+      const got = new Set(rows.map((m) => m.id)); chatOut = chatOut.filter((m) => !got.has(m.id));
+      if (location.hash === '#chat') setStatus('');
+    } catch (err) {
+      if (location.hash === '#chat') setStatus(isOffline(err) ? 'Kein Empfang. Neue Nachrichten kommen, sobald du wieder online bist.' : 'Chat: ' + (err.message || err));
+    } finally { chatBusy = null; }
+    chatDraw(); chatMarkRead();
+    if (chatAgain) { chatAgain = false; chatSync(); }
+  })();
+}
+async function chatOlder(btn) {
+  btn.disabled = true;
+  try {
+    const rows = (await q(chatQuery().lt('created_at', chatRows[0].created_at))).reverse();
+    const from = document.documentElement.scrollHeight - window.scrollY;
+    chatMore = rows.length === CHAT_PAGE; chatRows = [...rows, ...chatRows]; chatDraw(false);
+    window.scrollTo(0, document.documentElement.scrollHeight - from);
+  } catch (err) { btn.disabled = false; toast('Ältere Nachrichten konnten nicht geladen werden: ' + (err.message || err)); }
+}
+function chatLive(on) {
+  if (!on) { if (chatChannel) sb.removeChannel(chatChannel); clearInterval(chatPoll); chatChannel = chatPoll = null; return; }
+  if (chatPoll || !session) return;
+  chatChannel = sb.channel('chat').on('postgres_changes', { event: '*', schema: 'public', table: 'chat_messages' }, () => chatSync()).subscribe();
+  // Falls die Live-Verbindung abreißt
+  chatPoll = setInterval(() => { if (!document.hidden) { chatSync(); chatSend(); } }, 20e3);
+}
+// Der Reihe nach senden. 23505 = die Nachricht ist beim vorigen Versuch doch angekommen.
+async function chatSend() {
+  if (chatSending || !session) return;
+  chatSending = true;
+  try {
+    while (chatOut.some((m) => !m.sent)) {
+      const m = chatOut.find((x) => !x.sent);
+      const { error } = await sb.from('chat_messages').insert({ id: m.id, body: m.body }).abortSignal(AbortSignal.timeout(15e3));
+      if (error && error.code !== '23505') { m.failed = true; if (!isOffline(error)) toast('Nicht gesendet: ' + error.message); break; }
+      m.sent = true; m.failed = false;
+    }
+  } finally { chatSending = false; }
+  chatDraw(); chatSync();
+}
+function chatText(text) {
+  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/).map((t, i) => (i % 2 ? h('a', { href: t, target: '_blank', rel: 'noopener', text: t }) : t));
+}
+function chatBubble(m) {
+  const own = m.user_id === session.user.id, at = new Date(m.created_at);
+  const state = m.failed ? 'noch nicht gesendet' : m.local ? 'wird gesendet' : hm(at);
+  return h('li', { class: 'bubble' + (own ? ' own' : '') },
+    own ? null : h('strong', { class: 'from', text: memberName(m.member_id) || 'Familie' }),
+    h('p', {}, chatText(m.body)),
+    h('div', { class: 'foot' }, h('span', { text: state }),
+      h('button', { type: 'button', title: 'Als To-do eintragen', 'aria-label': 'Als To-do eintragen', onclick: () => chatTodo(m.body) }, icon('check')),
+      !m.local && (own || adult()) ? h('button', { type: 'button', title: 'Löschen', 'aria-label': 'Nachricht löschen', onclick: () => chatDelete(m) }, icon('x')) : null));
+}
+function chatDay(d) {
+  const key = ymd(d), today = new Date();
+  return key === ymd(today) ? 'Heute' : key === ymd(addDays(today, -1)) ? 'Gestern' : fmtLong.format(d);
+}
+// down: ans Ende springen; ohne Angabe nur, wenn man schon dort ist
+function chatDraw(down) {
+  if (!chatUi?.card.isConnected) return;
+  down ??= window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 120;
+  const items = []; let day = '';
+  for (const m of [...(chatRows || []), ...chatOut]) {
+    const d = chatDay(new Date(m.created_at));
+    if (d !== day) { day = d; items.push(h('li', { class: 'chat-day', text: d })); }
+    items.push(chatBubble(m));
+  }
+  chatUi.list.replaceChildren(...items);
+  chatUi.older.hidden = !chatMore; chatUi.older.disabled = false;
+  chatUi.empty.hidden = !!items.length; chatUi.empty.textContent = chatRows ? 'Noch keine Nachrichten. Schreib die erste!' : 'Lädt ...';
+  if (down) window.scrollTo(0, document.documentElement.scrollHeight);
+}
+function chatDelete(m) {
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: 'Nachricht löschen?' }), h('p', { class: 'note full', text: 'Sie verschwindet bei allen.' }),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'submit', text: 'Löschen' }), h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() })));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); dlg.close();
+    const { error } = await sb.from('chat_messages').delete().eq('id', m.id);
+    if (error) { toast('Löschen fehlgeschlagen: ' + error.message); return; }
+    chatRows = chatRows.filter((x) => x.id !== m.id); chatDraw(); chatSync();
+  });
+  const dlg = shopDialog('Nachricht löschen', form);
+}
+// done: nach dem Speichern, z. B. um das Eingabefeld zu leeren
+function chatTodo(text, done) {
+  const title = h('input', { type: 'text', maxlength: 120, required: true, value: text.trim().replace(/\s+/g, ' ').slice(0, 120), placeholder: 'z. B. Zimmer aufräumen' });
+  const who = todoWho(), due = h('input', { type: 'date' }), btn = h('button', { class: 'btn', type: 'submit', text: 'Eintragen' });
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: 'Neues To-do' }), lab('Aufgabe', title, 'full'), lab('Wer', who, 'grow'), lab('Bis', due, 'w-date'),
+    h('div', { class: 'btns full' }, btn, h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() })));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = title.value.trim(); if (!t) return;
+    btn.disabled = true;
+    const { error } = await sb.from('todos').insert({ title: t, member_id: who.value ? +who.value : null, due: due.value || null });
+    btn.disabled = false;
+    if (error) { toast('Nicht eingetragen: ' + error.message); return; }
+    dlg.close(); done?.(); toast(`To-do "${t}" eingetragen.`);
+  });
+  const dlg = shopDialog('Neues To-do', form);
+}
+function viewChat() {
+  chrome('Chat', true);
+  const fresh = !chatUi?.card.isConnected;
+  if (fresh) {
+    const text = h('textarea', { rows: 1, maxlength: CHAT_MAX, placeholder: 'Nachricht', 'aria-label': 'Nachricht' });
+    const grow = () => { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight + 2, 140) + 'px'; };
+    const clear = () => { text.value = ''; grow(); };
+    const form = h('form', { class: 'chat-form' },
+      h('button', { class: 'iconbtn', type: 'button', title: 'To-do eintragen', 'aria-label': 'To-do eintragen', onclick: () => chatTodo(text.value, clear) }, icon('check')),
+      text, h('button', { class: 'btn', type: 'submit', 'aria-label': 'Senden' }, icon('send')));
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const body = text.value.trim(); if (!body) return;
+      chatOut.push({ id: crypto.randomUUID(), user_id: session.user.id, body, created_at: new Date().toISOString(), local: true });
+      clear(); text.focus(); chatDraw(true); chatSend();
+    });
+    text.addEventListener('input', grow);
+    // Am Computer sendet Enter, am Handy macht es eine neue Zeile
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); form.requestSubmit(); } });
+    const old = chatUi?.text.value;
+    chatUi = { text, list: h('ul', { class: 'chat' }), empty: h('p', { class: 'empty' }), older: h('button', { class: 'btn quiet small chat-older', type: 'button', text: 'Ältere anzeigen', hidden: true, onclick: (e) => chatOlder(e.currentTarget) }) };
+    chatUi.card = h('section', { class: 'chat-page' }, chatUi.older, chatUi.empty, chatUi.list, h('p', { class: 'note', text: 'Nachrichten werden nach 60 Tagen gelöscht.' }), form);
+    main.replaceChildren(chatUi.card);
+    if (old) { text.value = old; grow(); }
+  }
+  chatDraw(fresh || undefined); chatLive(true); chatSync(); chatSend();
 }
 
 /* ---------- Kundenkarten ---------- */
@@ -2214,6 +2385,7 @@ function viewOffline() {
 let rendering = false, signedOut = false;
 async function render() {
   const hash = location.hash;
+  if (hash !== '#chat') chatLive(false);
   if (hash !== '#einkauf') shopLive(false);
   // Braucht kein Netz und wartet deshalb auf nichts
   else if (session || (shop && !signedOut)) { setStatus(''); viewEinkauf(); if (session && !me) loadBase().then(() => { if (location.hash === hash) { chrome('Einkaufsliste', TO_ESSEN); shopDraw(); } }, () => {}); return; }
@@ -2226,7 +2398,7 @@ async function render() {
     if (!session) return onDevice() ? viewOffline() : viewLogin(loginError);
     setStatus('');
     await loadBase();
-    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart, '#haken': adult() ? viewHaken : viewStart };
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#chat': viewChat, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart, '#haken': adult() ? viewHaken : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
@@ -2249,7 +2421,7 @@ async function saveRefresh(token) {
 }
 $('#logout').onclick = () => {
   if (shopPending() && !confirm('Die Einkaufsliste hat Änderungen, die noch nicht gesendet sind. Trotzdem abmelden?')) return;
-  shopLive(false); shopForget(); cardsForget(); signedOut = true; localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' });
+  chatLive(false); chatForget(); shopLive(false); shopForget(); cardsForget(); signedOut = true; localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' });
 };
 window.addEventListener('hashchange', (e) => { if (location.hash === '#karten') cardsBack = new URL(e.oldURL).hash === '#essen' ? TO_ESSEN : true; render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
@@ -2259,7 +2431,7 @@ sb.auth.onAuthStateChange((_e, s) => {
   if (s?.provider_refresh_token) setTimeout(() => { saveRefresh(s.provider_refresh_token); finishDrive(s.provider_refresh_token); }, 0);
   const changed = (s?.user?.id) !== (session?.user?.id); session = s;
   if (s) signedOut = false;
-  else if (_e === 'SIGNED_OUT') { signedOut = true; shopForget(); cardsForget(); }
+  else if (_e === 'SIGNED_OUT') { signedOut = true; chatLive(false); chatForget(); shopForget(); cardsForget(); }
   if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
 });
 // Ohne Empfang wartet die Anmeldung bis zu einer halben Minute; Einkaufsliste und Kundenkarten sollen gleich da sein
