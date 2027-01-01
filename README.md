@@ -3,7 +3,7 @@
 Statische Web-App (GitHub Pages) mit Supabase als Backend.
 
 ## Aufbau
-- `index.html`, `app.js`, `style.css` – die App: Startseite mit Kacheln, Google Kalender (Anzeige + Eintragen), Hakentabelle der Eltern mit Jahresauswertung, To-do, Stundenplan (inkl. Foto/PDF in Supabase Storage), Essensplan mit Rezeptsammlung, Gefriertruhe, Einkaufsliste (auch ohne Empfang), Nummern, Dokumente (Fotos und PDFs, auch mehrere Seiten pro Eintrag)
+- `index.html`, `app.js`, `style.css` – die App: Startseite mit Kacheln, Google Kalender (Anzeige + Eintragen), Hakentabelle der Eltern mit Jahresauswertung, To-do, Stundenplan (inkl. Foto/PDF in Supabase Storage), Essensplan mit Rezeptsammlung, Gefriertruhe, Einkaufsliste (auch ohne Empfang), Nummern, Kundenkarten (Strich- und QR-Codes, auch ohne Empfang), Dokumente (Fotos und PDFs, auch mehrere Seiten pro Eintrag)
 - `assets/`, `manifest.webmanifest`, `theme.js` – Icons, Home-Bildschirm-App und Dunkelmodus (aus der World4You-Version übernommen)
 - `config.js` – lokale Konfiguration (leer); beim Deploy aus Repo-Variablen erzeugt
 - `.github/workflows/deploy.yml` – deployt bei jedem Push auf `main` zu GitHub Pages
