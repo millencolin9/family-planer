@@ -265,6 +265,7 @@ function essenTiles() {
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
     adult() ? { key: 'vorrat', label: 'Vorräte', route: 'vorrat', ic: 'can' } : null,
     { key: 'einkauf', label: 'Einkaufsliste', route: 'einkauf', ic: 'basket', badge: shopRows().filter((r) => r.open).length || null },
+    { key: 'karten', label: 'Kundenkarten', route: 'karten', ic: 'card' },
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
   ].filter(Boolean);
 }
@@ -1052,7 +1053,8 @@ function shopEdit(r) {
 /* ---------- Kundenkarten ---------- */
 // Die Karten samt fertigem Code liegen auch am Gerät, damit sie an der Kassa ohne Empfang da sind. Ändern geht nur mit Empfang.
 const CARD_STORE = 'fp-karten', ZXING = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/';
-let cards = null, cardsUi = null;
+// Die Kachel gibt es am Start und unter Essen; zurück geht es dorthin, wo man herkam
+let cards = null, cardsUi = null, cardsBack = true;
 try { cards = JSON.parse(localStorage.getItem(CARD_STORE)); } catch {}
 function cardsForget() { cards = null; localStorage.removeItem(CARD_STORE); }
 async function cardsSync() {
@@ -1216,7 +1218,7 @@ function cardEdit(c) {
 
 // Zeigt zuerst den Stand vom Gerät und holt dann den neuen
 function viewKarten() {
-  chrome('Kundenkarten', true);
+  chrome('Kundenkarten', cardsBack);
   if (!cardsUi?.isConnected) { cardsUi = h('section', { class: 'card' }); main.replaceChildren(cardsUi); }
   cardsDraw();
   if (session) cardsSync().then(cardsDraw, (err) => { if (location.hash !== '#karten') return; if (!isOffline(err)) setStatus('Kundenkarten: ' + (err.message || err)); else if (!cards) setStatus('Kein Empfang. Die Karten sind auf diesem Gerät noch nicht gespeichert.'); });
@@ -2043,7 +2045,7 @@ async function render() {
   if (hash !== '#einkauf') shopLive(false);
   // Braucht kein Netz und wartet deshalb auf nichts
   else if (session || (shop && !signedOut)) { setStatus(''); viewEinkauf(); if (session && !me) loadBase().then(() => { if (location.hash === hash) chrome('Einkaufsliste', TO_ESSEN); }, () => {}); return; }
-  if (hash === '#karten' && (session || (cards && !signedOut))) { setStatus(''); viewKarten(); if (session && !me) loadBase().then(() => { if (location.hash === hash) { chrome('Kundenkarten', true); cardsDraw(); } }, () => {}); return; }
+  if (hash === '#karten' && (session || (cards && !signedOut))) { setStatus(''); viewKarten(); if (session && !me) loadBase().then(() => { if (location.hash === hash) { chrome('Kundenkarten', cardsBack); cardsDraw(); } }, () => {}); return; }
   if (onDevice() && !navigator.onLine) return viewOffline();
   if (rendering) return; rendering = true;
   // Dauert es zu lange, inzwischen den Weg zu Einkaufsliste und Kundenkarten zeigen; die Seite kommt nach, wenn sie fertig ist
@@ -2077,7 +2079,7 @@ $('#logout').onclick = () => {
   if (shopPending() && !confirm('Die Einkaufsliste hat Änderungen, die noch nicht gesendet sind. Trotzdem abmelden?')) return;
   shopLive(false); shopForget(); cardsForget(); signedOut = true; localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' });
 };
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', (e) => { if (location.hash === '#karten') cardsBack = new URL(e.oldURL).hash === '#essen' ? TO_ESSEN : true; render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 window.addEventListener('online', () => { if (session) shopSync(); else sb.auth.getSession(); });
 sb.auth.onAuthStateChange((_e, s) => {
