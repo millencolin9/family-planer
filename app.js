@@ -6,6 +6,7 @@ const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/su
 const $ = (s, r) => (r || document).querySelector(s);
 const ICONS = {
   cart: '<path d="M3 4h2l2.4 11h10.2l2-8H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
+  basket: '<path d="M4 10h16l-1.6 9H5.6zM8 10l3-6M16 10l-3-6M9.5 13.5v2.5M14.5 13.5v2.5"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -142,8 +143,8 @@ function chrome(title, back) {
   $('#date').textContent = fmtLong.format(new Date());
   const [to, text] = Array.isArray(back) ? back : ['start', 'Start'];
   const b = $('#back'); b.hidden = !back; b.href = '#' + to; b.replaceChildren(icon('back'), text);
-  const meta = session.user.user_metadata || {};
-  $('#me').textContent = (me?.member_id && memberName(me.member_id)) || meta.full_name?.split(' ')[0] || session.user.email;
+  const meta = session?.user.user_metadata || {};
+  $('#me').textContent = (me?.member_id && memberName(me.member_id)) || meta.full_name?.split(' ')[0] || session?.user.email || 'offline';
 }
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 // Auf dem iPhone die installierte Bring!-App öffnen: zuerst das App-Kürzel, sonst über den App Store (dort "Öffnen").
@@ -260,6 +261,7 @@ function essenTiles() {
     { key: 'rezepte', label: 'Rezepte', route: 'rezepte', ic: 'book' },
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
     adult() ? { key: 'vorrat', label: 'Vorräte', route: 'vorrat', ic: 'can' } : null,
+    { key: 'einkauf', label: 'Einkaufsliste', route: 'einkauf', ic: 'basket', badge: shopRows().filter((r) => r.open).length || null },
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
   ].filter(Boolean);
 }
@@ -875,6 +877,173 @@ async function viewTruhe(store = 'truhe') {
   search.addEventListener('input', fill); fill();
   main.replaceChildren(h('section', { class: 'card' }, h('header', {}, h('h2', { text: cfg.title }), h('p', { class: 'sub', text: items.length ? `${items.length} ${items.length === 1 ? 'Eintrag' : 'Einträge'}` : '' })),
     form, h('div', { class: 'fz-tools' }, search, order), chips, kinds, ul, ideas));
+}
+
+/* ---------- Einkaufsliste ---------- */
+// Katalog je Abteilung, in der Reihenfolge eines Rundgangs durchs Geschäft: "Symbol Name"
+const SHOP_DEPTS = {
+  'Obst und Gemüse': ['🥬', '🍎 Äpfel,🍌 Bananen,🍐 Birnen,🍊 Orangen,🍊 Mandarinen,🍋 Zitronen,🍇 Weintrauben,🍓 Erdbeeren,🫐 Heidelbeeren,🥝 Kiwi,🥔 Erdäpfel,🧅 Zwiebeln,🧄 Knoblauch,🥕 Karotten,🍅 Tomaten,🥒 Gurke,🫑 Paprika,🥬 Salat,🥦 Brokkoli,🥒 Zucchini,🍄 Champignons,🥑 Avocado,🌿 Petersilie,🌿 Schnittlauch,🥬 Lauch,🫚 Ingwer'],
+  'Brot und Gebäck': ['🍞', '🍞 Brot,🥖 Semmeln,🥖 Baguette,🥐 Kipferl,🍞 Toastbrot,🫓 Wraps,🥨 Brezen'],
+  'Fleisch und Fisch': ['🥩', '🥩 Faschiertes,🍗 Hühnerfilet,🥩 Schnitzel,🥩 Rindfleisch,🥩 Schweinefleisch,🥓 Speck,🥓 Schinken,🌭 Würstel,🥓 Wurst,🌭 Leberkäse,🐟 Lachs,🐟 Fisch'],
+  Kühlregal: ['🥛', '🥛 Milch,🧈 Butter,🥚 Eier,🧀 Käse,🧀 Mozzarella,🧀 Parmesan,🧀 Feta,🧀 Frischkäse,🥛 Joghurt,🥛 Topfen,🥛 Schlagobers,🥛 Sauerrahm,🥛 Crème fraîche,🧈 Margarine,🥟 Blätterteig,🥟 Germ'],
+  Tiefkühl: ['🧊', '🍕 Pizza,🍟 Pommes,🐟 Fischstäbchen,🥬 Spinat,🟢 Erbsen,🍨 Eis,🧊 Eiswürfel'],
+  Vorrat: ['🥫', '🍝 Nudeln,🍝 Spaghetti,🍚 Reis,🌽 Polenta,🌾 Mehl,🧂 Salz,🧂 Pfeffer,🍬 Zucker,🍬 Staubzucker,🧁 Backpulver,🧁 Vanillezucker,🫒 Olivenöl,🌻 Öl,🧴 Essig,🍅 Passata,🍅 Tomatenmark,🍅 Ketchup,🥫 Mayonnaise,🌭 Senf,🌽 Mais,🫘 Bohnen,🫘 Linsen,🐟 Thunfisch,🥥 Kokosmilch,🥣 Müsli,🥣 Haferflocken,🥣 Cornflakes,🍯 Honig,🍓 Marmelade,🍫 Nutella,🍲 Suppenwürfel,🍞 Brösel'],
+  'Süßes und Snacks': ['🍫', '🍫 Schokolade,🍪 Kekse,🍬 Gummibärli,🥔 Chips,🥨 Soletti,🥜 Nüsse,🍿 Popcorn,🍫 Müsliriegel'],
+  Getränke: ['🥤', '💧 Mineralwasser,🧃 Apfelsaft,🧃 Orangensaft,🧃 Sirup,🥤 Cola,🥤 Limonade,🍺 Bier,🍷 Wein,🥂 Sekt,☕ Kaffee,🍵 Tee,🍫 Kakao'],
+  Drogerie: ['🧴', '🧻 Klopapier,🤧 Taschentücher,🪥 Zahnpasta,🪥 Zahnbürsten,🧴 Shampoo,🧴 Duschgel,🧼 Seife,🧴 Deo,🧴 Creme,🪒 Rasierer,⚪ Wattepads,🩹 Pflaster'],
+  Haushalt: ['🧽', '🧻 Küchenrolle,🧺 Waschmittel,🧺 Weichspüler,🧽 Geschirrspülmittel,🧽 Geschirrspültabs,🧽 Schwämme,🧹 Putzmittel,🗑️ Müllsäcke,🥡 Alufolie,🥡 Backpapier,🥡 Frischhaltefolie,🔋 Batterien,🕯️ Kerzen'],
+  Sonstiges: ['🛒', ''],
+};
+const shopKey = (name) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+const SHOP_CATALOG = Object.entries(SHOP_DEPTS).flatMap(([dept, [, items]]) => items.split(',').filter(Boolean).map((x) => {
+  const i = x.indexOf(' '), name = x.slice(i + 1);
+  return { key: shopKey(name), name, dept, sym: x.slice(0, i) };
+}));
+// Abteilung und Symbol aus dem Namen: erst genau, dann am Wortende ("Vollmilch"), dann irgendwo; das längste Wort gewinnt
+const shopFinds = new Map();
+function shopFind(name) {
+  const key = shopKey(name);
+  if (!shopFinds.has(key)) {
+    const words = key.split(/[^\p{L}]+/u).filter(Boolean);
+    const best = (test) => SHOP_CATALOG.filter(test).sort((a, b) => b.key.length - a.key.length)[0];
+    shopFinds.set(key, SHOP_CATALOG.find((c) => c.key === key) || best((c) => words.includes(c.key))
+      || best((c) => c.key.length > 3 && words.some((w) => w.endsWith(c.key))) || best((c) => c.key.length > 3 && key.includes(c.key)) || null);
+  }
+  return shopFinds.get(key);
+}
+
+// Die Liste liegt auch am Gerät. Änderungen landen zuerst in "pend" und gehen hinaus, sobald Empfang da ist.
+const SHOP_STORE = 'fp-einkauf';
+let shop = null, shopChannel = null, shopPoll = null, shopBusy = null, shopAgain = false, shopOffline = false;
+try { shop = JSON.parse(localStorage.getItem(SHOP_STORE)); } catch {}
+const shopSave = () => { try { localStorage.setItem(SHOP_STORE, JSON.stringify(shop)); } catch {} };
+function shopForget() { shop = null; localStorage.removeItem(SHOP_STORE); }
+const shopPending = () => Object.keys(shop?.pend || {}).length;
+// Serverstand mit den noch nicht gesendeten Änderungen darüber
+function shopRows() {
+  const rows = { ...shop?.rows };
+  for (const [key, p] of Object.entries(shop?.pend || {})) { if (p.del) delete rows[key]; else rows[key] = { note: '', dept: 'Sonstiges', open: true, ...rows[key], ...p }; }
+  return Object.values(rows);
+}
+const shopRow = (key) => shopRows().find((r) => r.key === key);
+function shopChange(key, change) {
+  shop ||= { rows: {}, pend: {} };
+  const old = shop.pend[key];
+  // Immer ein neues Objekt: daran erkennt shopSend, ob sich beim Senden noch etwas geändert hat
+  shop.pend[key] = change ? { ...(old?.del ? {} : old), key, name: shopRow(key)?.name, ...change } : { del: true };
+  shopSave(); shopDraw(); shopSync();
+}
+function shopAdd(name, note) {
+  name = name.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (!name) return;
+  const key = shopKey(name), known = shopRow(key);
+  shopChange(key, { name: known?.name || name, dept: known?.dept || shopFind(name)?.dept || 'Sonstiges', open: true, note: note || (known?.open ? known.note : '') });
+}
+const shopToggle = (r) => shopChange(r.key, r.open ? { open: false, bought_at: new Date().toISOString() } : { open: true, note: '' });
+
+async function shopSend() {
+  for (const [key, p] of Object.entries(shop.pend)) {
+    const t = sb.from('shopping');
+    const { error } = await (p.del ? t.delete().eq('key', key) : t.upsert(p)).abortSignal(AbortSignal.timeout(15e3));
+    if (error && !error.code?.startsWith('23')) throw error;
+    if (!shop) return;
+    if (error) toast(`"${p.name}" konnte nicht gespeichert werden: ${error.message}`);
+    else if (p.del) delete shop.rows[key];
+    else shop.rows[key] = { note: '', dept: 'Sonstiges', open: true, ...shop.rows[key], ...p };
+    if (shop.pend[key] === p) delete shop.pend[key];
+    shopSave();
+  }
+}
+// Erst senden, dann holen; nie zwei Läufe gleichzeitig, damit kein alter Stand einen neuen überschreibt
+function shopSync() {
+  if (!session) return;
+  if (shopBusy) { shopAgain = true; return; }
+  shopBusy = (async () => {
+    try {
+      if (shop) await shopSend();
+      const rows = await q(sb.from('shopping').select('key,name,note,dept,open,bought_at').abortSignal(AbortSignal.timeout(15e3)));
+      if (!session) return;
+      shop = { pend: shop?.pend || {}, rows: Object.fromEntries(rows.map((r) => [r.key, r])) };
+      shopOffline = false; shopSave();
+    } catch (err) {
+      shopOffline = isOffline(err);
+      if (!shopOffline) { console.warn('Einkaufsliste', err); setStatus('Einkaufsliste: ' + (err.message || err)); }
+    } finally { shopBusy = null; }
+    shopDraw();
+    if (shopAgain) { shopAgain = false; if (!shopOffline) shopSync(); }
+  })();
+}
+function shopLive(on) {
+  if (!on) { if (shopChannel) sb.removeChannel(shopChannel); clearInterval(shopPoll); shopChannel = shopPoll = null; return; }
+  if (shopPoll || !session) return;
+  shopChannel = sb.channel('einkauf').on('postgres_changes', { event: '*', schema: 'public', table: 'shopping' }, () => shopSync()).subscribe();
+  // Falls die Live-Verbindung abreißt, und um nach einem Funkloch nachzureichen
+  shopPoll = setInterval(() => { if (!document.hidden) shopSync(); }, 20e3);
+}
+
+let shopUi = null;
+function viewEinkauf() {
+  chrome('Einkaufsliste', TO_ESSEN);
+  if (!shopUi?.card.isConnected) {
+    const name = h('input', { type: 'text', maxlength: 60, required: true, autocomplete: 'off', placeholder: 'z. B. Milch', enterkeyhint: 'done' });
+    const note = h('input', { type: 'text', maxlength: 60, autocomplete: 'off', placeholder: 'z. B. 2 l', enterkeyhint: 'done' });
+    const form = h('form', { class: 'row' }, lab('Was', name, 'grow'), lab('Menge oder Notiz', note, 'w-date'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+    const ui = shopUi = { name, note, count: h('p', { class: 'sub' }), sugg: h('div', { class: 'chips' }), list: h('div', { class: 'stack' }) };
+    const add = (text) => { shopAdd(text, note.value.trim()); name.value = note.value = ''; shopSuggest(); name.focus(); };
+    form.addEventListener('submit', (e) => { e.preventDefault(); add(name.value); });
+    name.addEventListener('input', shopSuggest);
+    ui.add = add;
+    ui.card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Einkaufsliste' }), ui.count), form, ui.sugg, ui.list);
+    main.replaceChildren(ui.card);
+  }
+  shopDraw(); shopLive(true); shopSync();
+}
+function shopSuggest() {
+  const s = shopKey(shopUi.name.value), rows = shopRows(), open = new Set(rows.filter((r) => r.open).map((r) => r.key));
+  const all = new Map([...SHOP_CATALOG, ...rows].map((x) => [x.key, x.name]));
+  const hits = s ? [...all].filter(([k]) => k.includes(s) && !open.has(k)).sort(([a], [b]) => (b.startsWith(s) - a.startsWith(s)) || a.localeCompare(b, 'de')).slice(0, 6) : [];
+  shopUi.sugg.hidden = !hits.length;
+  shopUi.sugg.replaceChildren(...hits.map(([, n]) => h('button', { class: 'chip', type: 'button', text: `${shopSym(n)} ${n}`, onclick: () => shopUi.add(n) })));
+}
+const shopSym = (name, dept) => shopFind(name)?.sym || SHOP_DEPTS[dept]?.[0] || SHOP_DEPTS.Sonstiges[0];
+function shopTile(r) {
+  return h('li', { class: 'shop-item' + (r.open ? '' : ' bought') },
+    h('button', { class: 'shop-tap', type: 'button', 'aria-label': r.name + (r.open ? ' abhaken' : ' wieder auf die Liste'), onclick: () => shopToggle(r) },
+      h('span', { class: 'shop-sym', 'aria-hidden': 'true', text: shopSym(r.name, r.dept) }), h('strong', { text: r.name }), r.open && r.note ? h('span', { class: 'meta', text: r.note }) : null),
+    h('button', { class: 'shop-edit', type: 'button', 'aria-label': r.name + ' bearbeiten', onclick: () => shopEdit(r) }, icon('edit')));
+}
+let shopCatalogOpen = false;
+function shopDraw() {
+  if (!shopUi?.card.isConnected) return;
+  const rows = shopRows(), open = rows.filter((r) => r.open), n = shopPending();
+  shopUi.count.textContent = (shop ? `${open.length} offen` : '') + (shopOffline || !session ? ' · kein Empfang' + (n ? `, ${n} ${n === 1 ? 'Änderung wird' : 'Änderungen werden'} nachgereicht` : '') : '');
+  const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+  const grid = (list) => h('ul', { class: 'shop-grid' }, list.map(shopTile));
+  const depts = Object.keys(SHOP_DEPTS), known = (d) => (depts.includes(d) ? d : 'Sonstiges');
+  const recent = rows.filter((r) => !r.open).sort((a, b) => (b.bought_at || '').localeCompare(a.bought_at || '')).slice(0, 24);
+  const catalog = h('details', { class: 'shop-cat', open: shopCatalogOpen }, h('summary', { text: 'Aus dem Katalog wählen' }),
+    depts.filter((d) => SHOP_DEPTS[d][1]).map((d) => [h('p', { class: 'grp', text: d }), h('div', { class: 'chips' }, SHOP_CATALOG.filter((c) => c.dept === d).map((c) => {
+      const on = open.some((r) => r.key === c.key);
+      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), text: `${c.sym} ${c.name}`, onclick: () => (on ? shopToggle(shopRow(c.key)) : shopAdd(c.name)) });
+    }))]));
+  catalog.addEventListener('toggle', () => { shopCatalogOpen = catalog.open; });
+  shopUi.list.replaceChildren(...[
+    !shop ? h('p', { class: 'empty', text: 'Lädt ...' }) : !open.length ? h('p', { class: 'empty', text: 'Die Liste ist leer. Trage oben ein, was ihr braucht.' }) : null,
+    open.length ? h('div', { class: 'shop-depts' }, depts.map((d) => { const list = open.filter((r) => known(r.dept) === d).sort(byName); return list.length ? h('div', {}, h('p', { class: 'grp', text: d }), grid(list)) : null; })) : null,
+    recent.length ? h('div', {}, h('p', { class: 'grp', text: 'Zuletzt gekauft' }), grid(recent)) : null,
+    shop && catalog].filter(Boolean));
+  shopSuggest();
+}
+function shopEdit(r) {
+  const note = h('input', { type: 'text', maxlength: 60, value: r.note, placeholder: 'z. B. 2 l' });
+  const dept = h('select', {}, Object.keys(SHOP_DEPTS).map((d) => h('option', { value: d, text: d, selected: d === r.dept })));
+  const dlg = h('dialog', { class: 'card shop-dlg', 'aria-label': r.name + ' bearbeiten' });
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: r.name }), r.open && lab('Menge oder Notiz', note, 'full'), lab('Abteilung', dept, 'full'),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'submit', text: 'Speichern' }), h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() }),
+      h('button', { class: 'btn quiet', type: 'button', text: 'Löschen', onclick: () => { dlg.close(); shopChange(r.key, null); } })));
+  form.addEventListener('submit', (e) => { e.preventDefault(); dlg.close(); shopChange(r.key, { dept: dept.value, ...(r.open ? { note: note.value.trim() } : {}) }); });
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.append(form); document.body.append(dlg); dlg.showModal();
 }
 
 /* ---------- Nummern ---------- */
@@ -1674,19 +1843,35 @@ function viewLogin(msg, reconnect) {
 }
 
 /* ---------- Ablauf ---------- */
-let rendering = false;
+const isOffline = (err) => !navigator.onLine || err?.name === 'AuthRetryableFetchError' || /failed to fetch|load failed|networkerror|aborted|timed out/i.test(err?.message || '');
+// Ohne Empfang geht nur die Einkaufsliste, sie liegt am Gerät
+function viewOffline() {
+  chrome('Familienplaner', false);
+  main.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'status', text: 'Kein oder schlechter Empfang. Die Einkaufsliste funktioniert trotzdem.' }),
+    h('ul', { class: 'tiles' }, tile(essenTiles().find((t) => t.key === 'einkauf'))),
+    h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', text: 'Erneut versuchen', onclick: () => (session ? render() : location.reload()) }))));
+}
+let rendering = false, signedOut = false;
 async function render() {
+  const hash = location.hash;
+  if (hash !== '#einkauf') shopLive(false);
+  // Braucht kein Netz und wartet deshalb auf nichts
+  else if (session || (shop && !signedOut)) { setStatus(''); viewEinkauf(); if (session && !me) loadBase().then(() => { if (location.hash === hash) chrome('Einkaufsliste', TO_ESSEN); }, () => {}); return; }
+  if (shop && !signedOut && !navigator.onLine) return viewOffline();
   if (rendering) return; rendering = true;
+  // Dauert es zu lange, inzwischen den Weg zur Einkaufsliste zeigen; die Seite kommt nach, wenn sie fertig ist
+  const wait = shop && setTimeout(() => { if (location.hash === hash) viewOffline(); }, 6000);
   try {
-    if (!session) return viewLogin(loginError);
+    if (!session) return shop && !signedOut ? viewOffline() : viewLogin(loginError);
     setStatus('');
     await loadBase();
     const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
+    if (shop && isOffline(err)) return viewOffline();
     setStatus(err.code === '42501' ? 'Kein Zugriff. Ist deine Adresse freigeschaltet?' : 'Fehler: ' + (err.message || err));
-  } finally { rendering = false; }
+  } finally { clearTimeout(wait); rendering = false; if (location.hash !== hash) render(); }
 }
 
 const params = new URLSearchParams(location.search + '&' + location.hash.slice(1));
@@ -1701,17 +1886,41 @@ async function saveRefresh(token) {
   if (error) { console.warn('Google-Token nicht gespeichert', error.message); toast('Dauerhafte Kalender-Verbindung nicht gespeichert: ' + error.message); return; }
   savedRefresh = token;
 }
-$('#logout').onclick = () => { localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' }); };
+$('#logout').onclick = () => {
+  if (shopPending() && !confirm('Die Einkaufsliste hat Änderungen, die noch nicht gesendet sind. Trotzdem abmelden?')) return;
+  shopLive(false); shopForget(); signedOut = true; localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' });
+};
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
+window.addEventListener('online', () => { if (session) shopSync(); else sb.auth.getSession(); });
 sb.auth.onAuthStateChange((_e, s) => {
   if (s?.provider_token) saveToken(s.provider_token);
   if (s?.provider_refresh_token) setTimeout(() => { saveRefresh(s.provider_refresh_token); finishDrive(s.provider_refresh_token); }, 0);
   const changed = (s?.user?.id) !== (session?.user?.id); session = s;
+  if (s) signedOut = false;
+  else if (_e === 'SIGNED_OUT') { signedOut = true; shopForget(); }
   if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
 });
-session = (await sb.auth.getSession()).data.session;
+// Ohne Empfang wartet die Anmeldung bis zu einer halben Minute; die Einkaufsliste soll gleich da sein
+const slow = shop && setTimeout(() => { if (!session) render(); }, navigator.onLine ? 2500 : 0);
+const auth = await sb.auth.getSession();
+clearTimeout(slow);
+session = auth.data.session || session;
+if (!session && !(auth.error && isOffline(auth.error))) { signedOut = true; shopForget(); }
 if (session?.provider_token && !getToken()) saveToken(session.provider_token);
 if (session?.provider_refresh_token) { saveRefresh(session.provider_refresh_token); finishDrive(session.provider_refresh_token); }
 if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
 render();
+
+// Alles, was die App zum Starten braucht, für den Start ohne Empfang ablegen (danach hält sw.js es aktuell)
+swReady.then(async (reg) => {
+  if (!reg || !window.caches) return;
+  const cache = await caches.open('fp-app');
+  const urls = [location.href, ...performance.getEntriesByType('resource').map((x) => x.name)].map((u) => new URL(u))
+    .filter((u) => u.origin === location.origin || u.host === 'cdn.jsdelivr.net');
+  for (const u of urls) {
+    const key = u.origin === location.origin ? u.origin + u.pathname : u.href;
+    if (await cache.match(key)) continue;
+    const r = await fetch(key); if (r.ok) await cache.put(key, r);
+  }
+}).catch(() => {});
