@@ -8,6 +8,8 @@ const ICONS = {
   cart: '<path d="M3 4h2l2.4 11h10.2l2-8H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
   basket: '<path d="M4 10h16l-1.6 9H5.6zM8 10l3-6M16 10l-3-6M9.5 13.5v2.5M14.5 13.5v2.5"/>',
   cal: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  card: '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M7 9.5v5M10 9.5v5M12.5 9.5v5M15 9.5v5M17.5 9.5v5"/>',
+  camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13" r="3.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
@@ -242,6 +244,7 @@ function allTiles(openCount, soonCount) {
     { key: 'todo', label: 'To-do', route: 'todo', ic: 'check', badge: openCount || null },
     { key: 'stundenplan', label: 'Stundenplan', route: 'stundenplan', ic: 'grid' },
     { key: 'essen', label: 'Essen', route: 'essen', ic: 'food' },
+    { key: 'karten', label: 'Kundenkarten', route: 'karten', ic: 'card' },
     { key: 'nummern', label: 'Nummern', route: 'nummern', ic: 'phone' },
     { key: 'aemtchen', label: 'Ämtchen', route: 'aemtchen', ic: 'star' },
     { key: 'geburtstage', label: 'Geburtstage', route: 'geburtstage', ic: 'cake', badge: soonCount || null },
@@ -262,6 +265,7 @@ function essenTiles() {
     adult() ? { key: 'haushalt', label: 'Gefriertruhe', route: 'truhe', ic: 'snow' } : null,
     adult() ? { key: 'vorrat', label: 'Vorräte', route: 'vorrat', ic: 'can' } : null,
     { key: 'einkauf', label: 'Einkaufsliste', route: 'einkauf', ic: 'basket', badge: shopRows().filter((r) => r.open).length || null },
+    { key: 'karten', label: 'Kundenkarten', route: 'karten', ic: 'card' },
     { key: 'bring', label: 'Bring! Einkauf', href: 'https://web.getbring.com/', ic: 'cart' },
   ].filter(Boolean);
 }
@@ -1044,6 +1048,188 @@ function shopEdit(r) {
   form.addEventListener('submit', (e) => { e.preventDefault(); dlg.close(); shopChange(r.key, { dept: dept.value, ...(r.open ? { note: note.value.trim() } : {}) }); });
   dlg.addEventListener('close', () => dlg.remove());
   dlg.append(form); document.body.append(dlg); dlg.showModal();
+}
+
+/* ---------- Kundenkarten ---------- */
+// Die Karten samt fertigem Code liegen auch am Gerät, damit sie an der Kassa ohne Empfang da sind. Ändern geht nur mit Empfang.
+const CARD_STORE = 'fp-karten', ZXING = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/';
+// Die Kachel gibt es am Start und unter Essen; zurück geht es dorthin, wo man herkam
+let cards = null, cardsUi = null, cardsBack = true;
+try { cards = JSON.parse(localStorage.getItem(CARD_STORE)); } catch {}
+function cardsForget() { cards = null; localStorage.removeItem(CARD_STORE); }
+async function cardsSync() {
+  const rows = await q(sb.from('cards').select('id,name,code,format,svg,color,member_id').abortSignal(AbortSignal.timeout(15e3)));
+  if (!session) return;
+  cards = rows.sort((a, b) => a.name.localeCompare(b.name, 'de') || a.id - b.id);
+  try { localStorage.setItem(CARD_STORE, JSON.stringify(cards)); } catch {}
+}
+
+const CARD_FORMATS = { EAN13: 'Strichcode EAN-13', EAN8: 'Strichcode EAN-8', Code128: 'Strichcode Code 128', Code39: 'Strichcode Code 39', Code93: 'Strichcode Code 93', ITF: 'Strichcode ITF', Codabar: 'Strichcode Codabar', QRCode: 'QR-Code', Aztec: 'Aztec-Code', DataMatrix: 'DataMatrix-Code', PDF417: 'PDF417-Code' };
+const CARD_SQUARE = ['QRCode', 'Aztec', 'DataMatrix'];
+// Hier füllt der Erzeuger fehlende Ziffern sonst stillschweigend auf
+const CARD_DIGITS = { EAN13: /^\d{13}$/, EAN8: /^\d{8}$/, ITF: /^(\d\d)+$/ };
+const CARD_COLORS = { '#b91c1c': 'Rot', '#c2410c': 'Orange', '#a16207': 'Gelb', '#15803d': 'Grün', '#0e7490': 'Türkis', '#1d4ed8': 'Blau', '#7c3aed': 'Violett', '#475569': 'Grau' };
+const CARD_GUESS = [[/spar|müller|fressnapf/i, '#15803d'], [/^dm(\s|$)|payback|ikea/i, '#1d4ed8'], [/^jö(\s|$)|billa|hofer/i, '#a16207'], [/obi|bauhaus|hornbach/i, '#c2410c'], [/bipa|xxx|media/i, '#b91c1c']];
+
+// Lesen und Erzeugen der Codes, erst bei Bedarf geladen
+const zxing = {};
+const zxingLoad = (kind) => (zxing[kind] ||= import(`${ZXING}es/${kind}/index.js`).then((m) => {
+  m.prepareZXingModule({ overrides: { locateFile: (p, prefix) => (p.endsWith('.wasm') ? `${ZXING}${kind}/${p}` : prefix + p) } });
+  return m;
+}).catch((err) => { delete zxing[kind]; throw err; }));
+async function cardWrite(code, format) {
+  if (CARD_DIGITS[format] && !CARD_DIGITS[format].test(code)) return null;
+  const r = await (await zxingLoad('writer')).writeBarcode(code, { format, scale: 3 });
+  return r.error || !r.svg ? null : { code, format, svg: r.svg, image: r.image };
+}
+// Ohne Angabe: EAN nur, wenn Länge und Prüfziffer stimmen, sonst Code 128
+async function cardMake(code, format) {
+  for (const f of format ? [format] : ['EAN13', 'EAN8', 'Code128']) { const r = await cardWrite(code, f); if (r) return r; }
+  return null;
+}
+// Liest den ersten Code aus einem Bild, baut ihn nach und liest den Nachbau zur Kontrolle. null = kein Code im Bild.
+async function cardRead(image) {
+  const { readBarcodes } = await zxingLoad('reader');
+  const r = (await readBarcodes(image, { maxNumberOfSymbols: 1 }))[0];
+  if (!r) return null;
+  const made = await cardWrite(r.text, r.format === 'UPCA' ? 'EAN13' : r.format).catch(() => null);
+  const back = made && CARD_FORMATS[made.format] && (await readBarcodes(made.image, { maxNumberOfSymbols: 1 }))[0];
+  if (!back || back.contentType !== r.contentType || String(back.bytes) !== String(r.bytes)) throw new Error('Dieser Code lässt sich nicht originalgetreu nachbauen.');
+  return made;
+}
+const cardImg = (c) => h('img', { class: 'card-code' + (CARD_SQUARE.includes(c.format) ? ' square' : ''), alt: 'Code ' + c.code, src: 'data:image/svg+xml,' + encodeURIComponent(c.svg) });
+
+function cardDialog(cls, label, ...kids) {
+  const dlg = h('dialog', { class: 'card ' + cls, 'aria-label': label }, kids);
+  const close = () => dlg.close();
+  window.addEventListener('hashchange', close);
+  dlg.addEventListener('close', () => { window.removeEventListener('hashchange', close); dlg.remove(); });
+  document.body.append(dlg); dlg.showModal();
+  return dlg;
+}
+function cardShow(c) {
+  const owner = memberName(c.member_id);
+  const dlg = cardDialog('card-show', c.name, h('h2', { text: c.name }), owner && h('p', { class: 'sub', text: owner }), cardImg(c), h('p', { class: 'card-num', text: c.code }),
+    h('p', { class: 'sub', text: 'Wenn die Kassa nicht liest: Bildschirm heller stellen.' }),
+    h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'button', text: 'Schließen', onclick: () => dlg.close() }),
+      adult() && h('button', { class: 'btn quiet', type: 'button', onclick: () => { dlg.close(); cardEdit(c); } }, icon('edit'), 'Bearbeiten')));
+  // Bildschirm anlassen, solange die Karte offen ist
+  let lock = null;
+  const awake = async () => {
+    if (document.hidden || !dlg.open) return;
+    try { const l = await navigator.wakeLock?.request('screen'); if (dlg.open) lock = l; else l?.release(); } catch {}
+  };
+  document.addEventListener('visibilitychange', awake);
+  dlg.addEventListener('close', () => { document.removeEventListener('visibilitychange', awake); lock?.release(); });
+  awake();
+}
+
+function cardScan(onFound) {
+  const video = h('video', { class: 'card-video', playsinline: true, muted: true }); video.muted = true;
+  const msg = h('p', { class: 'sub', role: 'status', text: 'Kamera startet ...' });
+  const dlg = cardDialog('shop-dlg', 'Karte scannen', h('h2', { text: 'Karte scannen' }), video, msg,
+    h('div', { class: 'btns' }, h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() })));
+  let stream = null;
+  const stop = () => stream?.getTracks().forEach((t) => t.stop());
+  dlg.addEventListener('close', stop);
+  (async () => {
+    try {
+      if (!navigator.mediaDevices) throw new Error('Dieser Browser gibt die Kamera nicht frei.');
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } });
+      if (!dlg.open) return stop();
+      video.srcObject = stream; await video.play();
+      await zxingLoad('reader');
+      msg.textContent = 'Halte den Code der Karte ins Bild.';
+      const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+      while (dlg.open) {
+        if (video.videoWidth && !document.hidden) {
+          cv.width = video.videoWidth; cv.height = video.videoHeight; ctx.drawImage(video, 0, 0);
+          const r = await cardRead(ctx.getImageData(0, 0, cv.width, cv.height)).catch((err) => { if (isOffline(err)) throw err; msg.textContent = err.message; });
+          if (r && dlg.open) { dlg.close(); onFound(r); return; }
+        }
+        await new Promise((ok) => setTimeout(ok, 150));
+      }
+    } catch (err) {
+      stop();
+      msg.textContent = err.name === 'NotAllowedError' ? 'Die Kamera ist nicht erlaubt. Erlaube sie in den Einstellungen des Browsers, oder nimm ein Foto oder einen Screenshot.'
+        : isOffline(err) ? 'Zum Scannen brauchst du beim ersten Mal Empfang.' : 'Das hat nicht geklappt: ' + err.message;
+    }
+  })();
+}
+async function cardPhoto(file) {
+  const bmp = await createImageBitmap(file), k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(bmp, 0, 0, cv.width, cv.height); bmp.close();
+  return cardRead(ctx.getImageData(0, 0, cv.width, cv.height));
+}
+
+function cardEdit(c) {
+  let made = c ? { code: c.code, format: c.format, svg: c.svg } : null, run = 0, colorChosen = !!c, busy = false;
+  const name = h('input', { type: 'text', maxlength: 40, required: true, value: c?.name, placeholder: 'z. B. dm' });
+  const code = h('input', { type: 'text', maxlength: 500, required: true, value: c?.code, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const format = h('select', {}, h('option', { value: '', text: 'Automatisch' }), Object.entries(CARD_FORMATS).map(([v, t]) => h('option', { value: v, text: t, selected: v === c?.format })));
+  const color = h('select', {}, Object.entries(CARD_COLORS).map(([v, t]) => h('option', { value: v, text: t, selected: v === (c?.color || '#475569') })));
+  const who = h('select', {}, h('option', { value: '', text: 'alle' }), members.map((m) => h('option', { value: m.id, text: m.name, selected: m.id === c?.member_id })));
+  const hint = h('p', { class: 'note full', hidden: true, text: 'jö lässt sich laut BIPA nicht in Karten-Apps nutzen. Nimm dafür die jö äpp oder die Plastikkarte.' });
+  const preview = h('div', { class: 'card-preview full' }), msg = h('p', { class: 'note full', role: 'status', hidden: true });
+  const say = (t) => { msg.textContent = t || ''; msg.hidden = !t; };
+  const draw = () => { preview.hidden = !made; preview.replaceChildren(...(made ? [cardImg(made), h('p', { class: 'sub', text: CARD_FORMATS[made.format] })] : [])); };
+  const check = async () => {
+    const mine = ++run, text = code.value.trim();
+    if (!text) { made = null; draw(); say(''); return; }
+    try {
+      const r = await cardMake(text, format.value);
+      if (mine !== run) return;
+      made = r; draw(); say(r ? '' : 'Diese Nummer passt nicht zur gewählten Art. Prüfe die Ziffern oder wähle "Automatisch".');
+    } catch (err) { if (mine === run) { made = null; draw(); say(isOffline(err) ? 'Zum Anlegen brauchst du Empfang.' : 'Das hat nicht geklappt: ' + err.message); } }
+  };
+  const found = (r) => { run++; made = r; code.value = r.code; format.value = r.format; draw(); say('Code erkannt.'); if (!name.value) name.focus(); };
+  const file = h('input', { type: 'file', class: 'file-input', accept: 'image/png,image/jpeg,image/webp' });
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    say('Suche den Code ...');
+    try { const r = await cardPhoto(f); if (r) found(r); else say('Auf dem Bild ist kein Code zu erkennen. Versuch es schärfer und gerade von oben.'); } catch (err) { say(isOffline(err) ? 'Dafür brauchst du Empfang.' : 'Das hat nicht geklappt: ' + err.message); }
+  };
+  const store = async (promise, text) => {
+    if (busy) return; busy = true;
+    try { await q(promise); } catch (err) { toast('Das hat nicht geklappt: ' + (err.message || err)); return; } finally { busy = false; }
+    dlg.close(); toast(text); viewKarten();
+  };
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: c ? c.name : 'Neue Karte' }),
+    h('div', { class: 'btns full' }, h('button', { class: 'btn small', type: 'button', onclick: () => cardScan(found) }, icon('camera'), 'Mit Kamera scannen'),
+      h('button', { class: 'btn quiet small', type: 'button', onclick: () => file.click() }, icon('upload'), 'Foto oder Screenshot'), file),
+    lab('Geschäft', name, 'full'), hint, lab('Nummer', code, 'full'), lab('Art', format, 'full'), msg, preview, lab('Farbe', color, 'grow'), lab('Gehört', who, 'grow'),
+    h('div', { class: 'btns full' }, h('button', { class: 'btn', type: 'submit', text: 'Speichern' }), h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() }),
+      c && h('button', { class: 'btn quiet', type: 'button', text: 'Löschen', onclick: () => { if (confirm(`Karte "${c.name}" wirklich löschen?`)) store(sb.from('cards').delete().eq('id', c.id), 'Karte gelöscht.'); } })));
+  const named = () => { hint.hidden = !/^jö(\s|$)/i.test(name.value.trim()); if (!colorChosen) color.value = CARD_GUESS.find(([re]) => re.test(name.value.trim()))?.[1] || '#475569'; };
+  name.addEventListener('input', named); color.addEventListener('change', () => { colorChosen = true; });
+  let timer; code.addEventListener('input', () => { made = null; run++; clearTimeout(timer); timer = setTimeout(check, 300); });
+  format.addEventListener('change', check);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!made || made.code !== code.value.trim()) { clearTimeout(timer); await check(); }
+    if (!made || !name.value.trim()) return;
+    const row = { name: name.value.trim(), code: made.code, format: made.format, svg: made.svg, color: color.value, member_id: +who.value || null };
+    store(c ? sb.from('cards').update(row).eq('id', c.id) : sb.from('cards').insert(row), 'Karte gespeichert.');
+  });
+  const dlg = cardDialog('shop-dlg', c ? c.name + ' bearbeiten' : 'Neue Karte', form);
+  named(); draw();
+}
+
+// Zeigt zuerst den Stand vom Gerät und holt dann den neuen
+function viewKarten() {
+  chrome('Kundenkarten', cardsBack);
+  if (!cardsUi?.isConnected) { cardsUi = h('section', { class: 'card' }); main.replaceChildren(cardsUi); }
+  cardsDraw();
+  if (session) cardsSync().then(cardsDraw, (err) => { if (location.hash !== '#karten') return; if (!isOffline(err)) setStatus('Kundenkarten: ' + (err.message || err)); else if (!cards) setStatus('Kein Empfang. Die Karten sind auf diesem Gerät noch nicht gespeichert.'); });
+}
+function cardsDraw() {
+  if (!cardsUi?.isConnected) return;
+  cardsUi.replaceChildren(...[h('header', {}, h('h2', { text: 'Kundenkarten' }), h('p', { class: 'sub', text: 'Antippen und an der Kassa vorzeigen' })),
+    adult() && h('div', { class: 'btns' }, h('button', { class: 'btn small', type: 'button', onclick: () => cardEdit() }, icon('plus'), 'Neue Karte')),
+    !cards ? h('p', { class: 'empty', text: 'Lädt ...' }) : !cards.length ? h('p', { class: 'empty', text: 'Noch keine Karten.' })
+      : h('ul', { class: 'card-grid' }, cards.map((c) => h('li', {}, h('button', { class: 'card-tap', type: 'button', style: `background:${c.color}`, onclick: () => cardShow(c) },
+        h('strong', { text: c.name }), h('span', { text: memberName(c.member_id) })))))].filter(Boolean));
 }
 
 /* ---------- Nummern ---------- */
@@ -1844,11 +2030,13 @@ function viewLogin(msg, reconnect) {
 
 /* ---------- Ablauf ---------- */
 const isOffline = (err) => !navigator.onLine || err?.name === 'AuthRetryableFetchError' || /failed to fetch|load failed|networkerror|aborted|timed out/i.test(err?.message || '');
-// Ohne Empfang geht nur die Einkaufsliste, sie liegt am Gerät
+// Ohne Empfang gehen nur Einkaufsliste und Kundenkarten, sie liegen am Gerät
+const onDevice = () => !signedOut && !!(shop || cards?.length);
 function viewOffline() {
   chrome('Familienplaner', false);
-  main.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'status', text: 'Kein oder schlechter Empfang. Die Einkaufsliste funktioniert trotzdem.' }),
-    h('ul', { class: 'tiles' }, tile(essenTiles().find((t) => t.key === 'einkauf'))),
+  const own = !!cards?.length;
+  main.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'status', text: `Kein oder schlechter Empfang. ${[shop && 'Die Einkaufsliste', own && (shop ? 'die' : 'Die') + ' Kundenkarten'].filter(Boolean).join(' und ')} ${shop && !own ? 'funktioniert' : 'funktionieren'} trotzdem.` }),
+    h('ul', { class: 'tiles' }, shop && tile(essenTiles().find((t) => t.key === 'einkauf')), own && tile(allTiles().find((t) => t.key === 'karten'))),
     h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', text: 'Erneut versuchen', onclick: () => (session ? render() : location.reload()) }))));
 }
 let rendering = false, signedOut = false;
@@ -1857,19 +2045,20 @@ async function render() {
   if (hash !== '#einkauf') shopLive(false);
   // Braucht kein Netz und wartet deshalb auf nichts
   else if (session || (shop && !signedOut)) { setStatus(''); viewEinkauf(); if (session && !me) loadBase().then(() => { if (location.hash === hash) chrome('Einkaufsliste', TO_ESSEN); }, () => {}); return; }
-  if (shop && !signedOut && !navigator.onLine) return viewOffline();
+  if (hash === '#karten' && (session || (cards && !signedOut))) { setStatus(''); viewKarten(); if (session && !me) loadBase().then(() => { if (location.hash === hash) { chrome('Kundenkarten', cardsBack); cardsDraw(); } }, () => {}); return; }
+  if (onDevice() && !navigator.onLine) return viewOffline();
   if (rendering) return; rendering = true;
-  // Dauert es zu lange, inzwischen den Weg zur Einkaufsliste zeigen; die Seite kommt nach, wenn sie fertig ist
-  const wait = shop && setTimeout(() => { if (location.hash === hash) viewOffline(); }, 6000);
+  // Dauert es zu lange, inzwischen den Weg zu Einkaufsliste und Kundenkarten zeigen; die Seite kommt nach, wenn sie fertig ist
+  const wait = onDevice() && setTimeout(() => { if (location.hash === hash) viewOffline(); }, 6000);
   try {
-    if (!session) return shop && !signedOut ? viewOffline() : viewLogin(loginError);
+    if (!session) return onDevice() ? viewOffline() : viewLogin(loginError);
     setStatus('');
     await loadBase();
     const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }
-    if (shop && isOffline(err)) return viewOffline();
+    if (onDevice() && isOffline(err)) return viewOffline();
     setStatus(err.code === '42501' ? 'Kein Zugriff. Ist deine Adresse freigeschaltet?' : 'Fehler: ' + (err.message || err));
   } finally { clearTimeout(wait); rendering = false; if (location.hash !== hash) render(); }
 }
@@ -1888,9 +2077,9 @@ async function saveRefresh(token) {
 }
 $('#logout').onclick = () => {
   if (shopPending() && !confirm('Die Einkaufsliste hat Änderungen, die noch nicht gesendet sind. Trotzdem abmelden?')) return;
-  shopLive(false); shopForget(); signedOut = true; localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' });
+  shopLive(false); shopForget(); cardsForget(); signedOut = true; localStorage.removeItem(TOKEN_KEY); me = null; sb.auth.signOut({ scope: 'local' });
 };
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', (e) => { if (location.hash === '#karten') cardsBack = new URL(e.oldURL).hash === '#essen' ? TO_ESSEN : true; render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session) render(); });
 window.addEventListener('online', () => { if (session) shopSync(); else sb.auth.getSession(); });
 sb.auth.onAuthStateChange((_e, s) => {
@@ -1898,19 +2087,21 @@ sb.auth.onAuthStateChange((_e, s) => {
   if (s?.provider_refresh_token) setTimeout(() => { saveRefresh(s.provider_refresh_token); finishDrive(s.provider_refresh_token); }, 0);
   const changed = (s?.user?.id) !== (session?.user?.id); session = s;
   if (s) signedOut = false;
-  else if (_e === 'SIGNED_OUT') { signedOut = true; shopForget(); }
+  else if (_e === 'SIGNED_OUT') { signedOut = true; shopForget(); cardsForget(); }
   if (changed) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); render(); }
 });
-// Ohne Empfang wartet die Anmeldung bis zu einer halben Minute; die Einkaufsliste soll gleich da sein
-const slow = shop && setTimeout(() => { if (!session) render(); }, navigator.onLine ? 2500 : 0);
+// Ohne Empfang wartet die Anmeldung bis zu einer halben Minute; Einkaufsliste und Kundenkarten sollen gleich da sein
+const slow = onDevice() && setTimeout(() => { if (!session) render(); }, navigator.onLine ? 2500 : 0);
 const auth = await sb.auth.getSession();
 clearTimeout(slow);
 session = auth.data.session || session;
-if (!session && !(auth.error && isOffline(auth.error))) { signedOut = true; shopForget(); }
+if (!session && !(auth.error && isOffline(auth.error))) { signedOut = true; shopForget(); cardsForget(); }
 if (session?.provider_token && !getToken()) saveToken(session.provider_token);
 if (session?.provider_refresh_token) { saveRefresh(session.provider_refresh_token); finishDrive(session.provider_refresh_token); }
 if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname);
 render();
+// Karten auch dann fürs Funkloch ablegen, wenn die Seite auf diesem Gerät noch nie offen war
+if (session && location.hash !== '#karten') cardsSync().catch(() => {});
 
 // Alles, was die App zum Starten braucht, für den Start ohne Empfang ablegen (danach hält sw.js es aktuell)
 swReady.then(async (reg) => {
