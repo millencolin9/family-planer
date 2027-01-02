@@ -980,8 +980,8 @@ const SHOP_DEPTS = {
   'Obst und Gemüse': ['🥬', '🍎 Äpfel,🍌 Bananen,🍐 Birnen,🍊 Orangen,🍊 Mandarinen,🍋 Zitronen,🍇 Weintrauben,🍓 Erdbeeren,🫐 Heidelbeeren,🥝 Kiwi,🥔 Erdäpfel,🧅 Zwiebeln,🧄 Knoblauch,🥕 Karotten,🍅 Tomaten,🥒 Gurke,🫑 Paprika,🥬 Salat,🥦 Brokkoli,🥒 Zucchini,🍄 Champignons,🥑 Avocado,🌿 Petersilie,🌿 Schnittlauch,🥬 Lauch,🫚 Ingwer'],
   'Brot und Gebäck': ['🍞', '🍞 Brot,🥖 Semmeln,🥖 Baguette,🥐 Kipferl,🍞 Toastbrot,🫓 Wraps,🥨 Brezen'],
   'Fleisch und Fisch': ['🥩', '🥩 Faschiertes,🍗 Hühnerfilet,🥩 Schnitzel,🥩 Rindfleisch,🥩 Schweinefleisch,🥓 Speck,🥓 Schinken,🌭 Würstel,🥓 Wurst,🌭 Leberkäse,🐟 Lachs,🐟 Fisch'],
-  Kühlregal: ['🥛', '🥛 Milch,🧈 Butter,🥚 Eier,🧀 Käse,🧀 Mozzarella,🧀 Parmesan,🧀 Feta,🧀 Frischkäse,🥛 Joghurt,🥛 Topfen,🥛 Schlagobers,🥛 Sauerrahm,🥛 Crème fraîche,🧈 Margarine,🥟 Blätterteig,🥟 Germ'],
-  Tiefkühl: ['🧊', '🍕 Pizza,🍟 Pommes,🐟 Fischstäbchen,🥬 Spinat,🟢 Erbsen,🍨 Eis,🧊 Eiswürfel'],
+  Kühlregal: ['🥛', '🥛 Milch,🧈 Butter,🥚 Eier,🧀 Käse,🧀 Mozzarella,🧀 Parmesan,🧀 Feta,🧀 Frischkäse,🥣 Joghurt,🥣 Skyr,🥛 Topfen,🥛 Schlagobers,🥛 Sauerrahm,🥛 Crème fraîche,🧈 Margarine,🥟 Blätterteig,🥟 Germ'],
+  Tiefkühl: ['🧊', '🥦 TK Gemüse,🥦 Tiefkühlgemüse,🍕 Pizza,🍟 Pommes,🐟 Fischstäbchen,🥬 Spinat,🟢 Erbsen,🍨 Eis,🧊 Eiswürfel'],
   Vorrat: ['🥫', '🍝 Nudeln,🍝 Spaghetti,🍚 Reis,🌽 Polenta,🌾 Mehl,🧂 Salz,🧂 Pfeffer,🍬 Zucker,🍬 Staubzucker,🧁 Backpulver,🧁 Vanillezucker,🫒 Olivenöl,🌻 Öl,🧴 Essig,🍅 Passata,🍅 Tomatenmark,🍅 Ketchup,🥫 Mayonnaise,🌭 Senf,🌽 Mais,🫘 Bohnen,🫘 Linsen,🐟 Thunfisch,🥥 Kokosmilch,🥣 Müsli,🥣 Haferflocken,🥣 Cornflakes,🍯 Honig,🍓 Marmelade,🍫 Nutella,🍲 Suppenwürfel,🍞 Brösel'],
   'Süßes und Snacks': ['🍫', '🍫 Schokolade,🍪 Kekse,🍬 Gummibärli,🥔 Chips,🥨 Soletti,🥜 Nüsse,🍿 Popcorn,🍫 Müsliriegel'],
   Getränke: ['🥤', '💧 Mineralwasser,🧃 Apfelsaft,🧃 Orangensaft,🧃 Sirup,🥤 Cola,🥤 Limonade,🍺 Bier,🍷 Wein,🥂 Sekt,☕ Kaffee,🍵 Tee,🍫 Kakao'],
@@ -1043,8 +1043,8 @@ function shopChange(key, change) {
 function shopAdd(name, note) {
   name = name.trim().replace(/\s+/g, ' ').slice(0, 60);
   if (!name) return;
-  const key = shopId(name), known = shopRow(key);
-  shopChange(key, { name: known?.name || name, dept: known?.dept || shopFind(name)?.dept || 'Sonstiges', open: true, note: note || (known?.open ? known.note : '') });
+  const key = shopId(name), known = shopRow(key) || shopTwin(name);
+  shopChange(key, { name: known?.name || name, dept: known?.dept || shopFind(name)?.dept || 'Sonstiges', sym: known?.sym || null, open: true, note: note || (shopRow(key)?.open ? known.note : '') });
 }
 const shopToggle = (r) => shopChange(r.key, r.open ? { open: false, bought_at: new Date().toISOString() } : { open: true, note: '' });
 
@@ -1069,7 +1069,7 @@ function shopSync() {
     try {
       if (shop) await shopSend();
       const [rows, lists] = await Promise.all([
-        q(sb.from('shopping').select('key,list,name,note,dept,open,bought_at').abortSignal(AbortSignal.timeout(15e3))),
+        q(sb.from('shopping').select('key,list,name,note,dept,sym,open,bought_at').abortSignal(AbortSignal.timeout(15e3))),
         q(sb.from('shopping_lists').select('id,name').order('created_at').abortSignal(AbortSignal.timeout(15e3)))]);
       if (!session) return;
       shop = { lists, pend: shop?.pend || {}, rows: Object.fromEntries(rows.map((r) => [r.key, r])) };
@@ -1115,11 +1115,15 @@ function shopSuggest() {
   shopUi.sugg.hidden = !hits.length;
   shopUi.sugg.replaceChildren(...hits.map(([, n]) => h('button', { class: 'chip', type: 'button', text: `${shopSym(n)} ${n}`, onclick: () => shopUi.add(n) })));
 }
-const shopSym = (name, dept) => shopFind(name)?.sym || SHOP_DEPTS[dept]?.[0] || SHOP_DEPTS.Sonstiges[0];
+// Ein eigenes Symbol gewinnt, sonst das aus dem Katalog, sonst das der Abteilung
+const shopSym = (name, dept, sym) => sym || shopFind(name)?.sym || SHOP_DEPTS[dept]?.[0] || SHOP_DEPTS.Sonstiges[0];
+// Derselbe Artikel auf einer anderen Liste: von dort Symbol und Abteilung übernehmen
+const shopTwin = (name) => shopRows().filter((r) => shopKey(r.name) === shopKey(name)).sort((a, b) => !!b.sym - !!a.sym)[0];
+const SHOP_SYMS = '🥛 🥣 🧀 🧈 🥚 🍶 🫙 🥫 🥦 🥬 🥕 🍅 🥒 🍎 🍌 🍞 🥩 🍗 🐟 🥓 🍝 🍚 🧊 🍕 🍨 🍫 🍪 🥤 🧃 ☕ 🍺 🍷 🧴 🧻 🧽 🧼 👶 🐶 🐱 💊 🌸 🔋'.split(' ');
 function shopTile(r) {
   return h('li', { class: 'shop-item' + (r.open ? '' : ' bought') },
     h('button', { class: 'shop-tap', type: 'button', 'aria-label': r.name + (r.open ? ' abhaken' : ' wieder auf die Liste'), onclick: () => shopToggle(r) },
-      h('span', { class: 'shop-sym', 'aria-hidden': 'true', text: shopSym(r.name, r.dept) }), h('strong', { text: r.name }), r.open && r.note ? h('span', { class: 'meta', text: r.note }) : null),
+      h('span', { class: 'shop-sym', 'aria-hidden': 'true', text: shopSym(r.name, r.dept, r.sym) }), h('strong', { text: r.name }), r.open && r.note ? h('span', { class: 'meta', text: r.note }) : null),
     h('button', { class: 'shop-edit', type: 'button', 'aria-label': r.name + ' bearbeiten', onclick: () => shopEdit(r) }, icon('edit')));
 }
 let shopCatalogOpen = false;
@@ -1163,12 +1167,21 @@ function shopEdit(r) {
   const note = h('input', { type: 'text', maxlength: 60, value: r.note, placeholder: 'z. B. 2 l' });
   const dept = h('select', {}, Object.keys(SHOP_DEPTS).map((d) => h('option', { value: d, text: d, selected: d === r.dept })));
   const from = shopListOf(r), list = h('select', {}, shopLists().map((l) => h('option', { value: l.id, text: l.name, selected: l.id === from })));
-  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: r.name }), r.open && lab('Menge oder Notiz', note, 'full'), lab('Abteilung', dept, 'full'), shopLists().length > 1 && lab('Liste', list, 'full'),
+  // Symbol: antippen oder ein eigenes Emoji eintippen; leer heißt wieder automatisch
+  const sym = h('input', { type: 'text', class: 'shop-sym-in', maxlength: 16, value: r.sym || '', placeholder: shopSym(r.name, r.dept), 'aria-label': 'Eigenes Symbol' });
+  const pick = h('div', { class: 'shop-syms' }, SHOP_SYMS.map((x) => h('button', { type: 'button', class: 'shop-sym-btn', text: x, 'aria-label': 'Symbol ' + x,
+    onclick: () => { sym.value = x; mark(); } })));
+  const mark = () => pick.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.textContent === sym.value.trim()));
+  sym.addEventListener('input', mark); mark();
+  const form = h('form', { class: 'row' }, h('h2', { class: 'full', text: r.name }), r.open && lab('Menge oder Notiz', note, 'full'), lab('Abteilung', dept, 'full'),
+    h('label', { class: 'f full' }, 'Symbol', h('div', { class: 'shop-sym-row' }, sym,
+      h('button', { class: 'btn quiet', type: 'button', text: 'Automatisch', onclick: () => { sym.value = ''; mark(); } })), pick), shopLists().length > 1 && lab('Liste', list, 'full'),
     h('div', { class: 'btns' }, h('button', { class: 'btn', type: 'submit', text: 'Speichern' }), h('button', { class: 'btn quiet', type: 'button', text: 'Abbrechen', onclick: () => dlg.close() }),
       h('button', { class: 'btn quiet', type: 'button', text: 'Löschen', onclick: () => { dlg.close(); shopChange(r.key, null); } })));
   form.addEventListener('submit', (e) => {
     e.preventDefault(); dlg.close();
-    const change = { list: list.value, dept: dept.value, ...(r.open ? { note: note.value.trim() } : {}) };
+    const own = [...sym.value.trim()].length ? sym.value.trim() : null;
+    const change = { list: list.value, dept: dept.value, sym: own, ...(r.open ? { note: note.value.trim() } : {}) };
     if (list.value === from) { shopChange(r.key, change); return; }
     // Verschieben: in der neuen Liste eintragen, in der alten löschen
     shopChange(shopId(r.name, list.value), { ...change, name: r.name, open: r.open, bought_at: r.bought_at || null });
