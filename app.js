@@ -584,7 +584,7 @@ async function familyCard() {
     if (await act(sb.from('allowed_emails').insert({ email: mail, role: role.value, member_id: m.id }), n + ' ist freigeschaltet.')) await loadBase(true);
   });
   return h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Familie und Zugänge' }), h('p', { class: 'sub', text: 'Nur diese Google-Adressen kommen hinein' })), ul, form,
-    h('p', { class: 'note', text: 'Admin: alles inklusive dieser Seite. Eltern: alles außer Familie und Wetter-Einstellungen. Kinder: keine Gefriertruhe, Essen, Nummern und Stundenplan nur ansehen, To-dos nur eigene und gemeinsame. Das prüft die Datenbank, nicht nur die Oberfläche.' }));
+    h('p', { class: 'note', text: 'Admin: alles inklusive dieser Seite. Eltern: alles außer Familie und Wetter-Einstellungen. Kinder: keine Gefriertruhe und Hakentabelle, Essen, Nummern und Stundenplan nur ansehen, To-dos nur eigene und gemeinsame. Das prüft die Datenbank, nicht nur die Oberfläche.' }));
 }
 function weatherCard() {
   const station = h('input', { type: 'text', maxlength: 20, value: settings.wu_station || 'IGSSEN4' });
@@ -2292,11 +2292,113 @@ async function act(promise, okMsg) {
 }
 async function save(promise) { const { error } = await promise; if (error) toast('Speichern fehlgeschlagen: ' + error.message); }
 
+/* ---------- Hakentabelle der Eltern ---------- */
+const MONTHS = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const TO_KALENDER = ['kalender', 'Kalender'];
+let markWho = null, markYear = new Date().getFullYear();
+const loadItems = () => q(sb.from('day_items').select('id,title,active').order('id'));
+// Supabase liefert höchstens 1000 Zeilen auf einmal, ein Jahr kann mehr haben
+async function loadMarks(who, from, to) {
+  const all = [];
+  for (;;) {
+    const part = await q(sb.from('day_marks').select('item_id,day').eq('member_id', who).gte('day', from).lte('day', to).order('day').order('item_id').range(all.length, all.length + 999));
+    all.push(...part);
+    if (part.length < 1000) return all;
+  }
+}
+// Für wen die Haken gelten: zuerst man selbst, umschaltbar auf den anderen Elternteil
+function markPeople() {
+  const people = members.filter((m) => !m.is_kid);
+  if (!people.some((p) => p.id === markWho)) markWho = (people.find((p) => p.id === me.member_id) || people[0])?.id ?? null;
+  return people.length < 2 ? null : h('div', { class: 'chips' }, people.map((p) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(p.id === markWho), text: p.name, onclick: () => { markWho = p.id; render(); } })));
+}
+// Karte im Kalender: Punkte mal Wochentage, für die oben gewählte Woche
+async function marksCard(days) {
+  const card = h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Hakentabelle' }), h('a', { class: 'sub', href: '#haken', text: 'Jahresauswertung und Punkte' })));
+  const pick = markPeople(), who = markWho;
+  if (who == null) { card.append(h('p', { class: 'empty', text: 'Noch kein Elternteil angelegt.' })); return card; }
+  let items, marks;
+  try { [items, marks] = await Promise.all([loadItems(), loadMarks(who, ymd(days[0]), ymd(days[6]))]); }
+  catch (err) { card.append(h('p', { class: 'empty', text: 'Die Hakentabelle lässt sich gerade nicht laden: ' + err.message })); return card; }
+  if (pick) card.append(pick);
+  const set = new Set(marks.map((m) => m.item_id + ' ' + m.day)), today = ymd(new Date());
+  const rows = items.filter((it) => it.active || marks.some((m) => m.item_id === it.id));
+  if (!rows.length) { card.append(h('div', { class: 'btns' }, h('a', { class: 'btn small', href: '#haken' }, icon('plus'), 'Ersten Punkt anlegen'))); return card; }
+  const box = (it, d) => {
+    const day = ymd(d), cb = h('input', { type: 'checkbox', disabled: day > today, 'aria-label': `${it.title} am ${fmtLong.format(d)}` });
+    cb.checked = set.has(it.id + ' ' + day);
+    cb.onchange = async () => {
+      const on = cb.checked; cb.disabled = true;
+      const t = sb.from('day_marks');
+      const { error } = await (on ? t.upsert({ item_id: it.id, member_id: who, day }) : t.delete().eq('item_id', it.id).eq('member_id', who).eq('day', day));
+      cb.disabled = false;
+      if (error) { cb.checked = !on; toast('Nicht gespeichert: ' + error.message); }
+    };
+    return h('td', { class: day === today ? 'tod' : null }, h('label', {}, cb));
+  };
+  card.append(h('div', { class: 'tt marks' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Punkt' }), days.map((d) => h('th', { scope: 'col', class: ymd(d) === today ? 'tod' : null }, WD[d.getDay()], h('small', { text: d.getDate() + '.' }))))),
+    h('tbody', {}, rows.map((it) => h('tr', {}, h('th', { scope: 'row', text: it.title }), days.map((d) => box(it, d))))))));
+  return card;
+}
+function marksCsv(items, marks, year) {
+  const cell = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+  const byDay = new Map();
+  for (const m of marks) byDay.set(m.day, (byDay.get(m.day) || new Set()).add(m.item_id));
+  const lines = [['Datum', 'Wochentag', ...items.map((it) => it.title)],
+    ...[...byDay].map(([day, ids]) => [day.split('-').reverse().join('.'), WD[new Date(day + 'T00:00').getDay()], ...items.map((it) => (ids.has(it.id) ? 'x' : ''))]),
+    ['Gesamt', '', ...items.map((it) => marks.filter((m) => m.item_id === it.id).length)]];
+  const a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + lines.map((l) => l.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' })), download: `Hakentabelle ${memberName(markWho)} ${year}.csv` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+}
+function renameItem(it, li) {
+  const name = h('input', { type: 'text', maxlength: 40, required: true, value: it.title, 'aria-label': 'Punkt' });
+  const form = h('form', { class: 'row grow-txt' }, h('div', { class: 'grow' }, name), h('button', { class: 'btn small', type: 'submit', text: 'Speichern' }), h('button', { class: 'btn quiet small', type: 'button', text: 'Abbrechen', onclick: () => render() }));
+  form.addEventListener('submit', (e) => { e.preventDefault(); if (name.value.trim()) act(sb.from('day_items').update({ title: name.value.trim() }).eq('id', it.id)); });
+  li.replaceChildren(form); name.focus();
+}
+async function viewHaken() {
+  chrome('Hakentabelle', TO_KALENDER);
+  const pick = markPeople(), year = markYear;
+  const [items, marks] = await Promise.all([loadItems(), markWho == null ? [] : loadMarks(markWho, `${year}-01-01`, `${year}-12-31`)]);
+  const used = items.filter((it) => it.active || marks.some((m) => m.item_id === it.id)), active = items.filter((it) => it.active);
+  const count = (it, mon) => marks.filter((m) => m.item_id === it.id && (mon == null || +m.day.slice(5, 7) === mon + 1)).length;
+  const nav = (n) => () => { markYear += n; render(); };
+  const title = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'z. B. Homeoffice' });
+  const form = h('form', { class: 'row' }, lab('Neuer Punkt', title, 'grow'), h('button', { class: 'btn', type: 'submit', text: 'Hinzufügen' }));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = title.value.trim(); if (!t) return;
+    const old = items.find((it) => it.title.toLowerCase() === t.toLowerCase());
+    if (old?.active) { toast(`"${old.title}" gibt es schon.`); return; }
+    act(old ? sb.from('day_items').update({ active: true, title: t }).eq('id', old.id) : sb.from('day_items').insert({ title: t }));
+  });
+  main.replaceChildren(h('div', { class: 'stack' },
+    h('section', { class: 'card' },
+      h('header', {}, h('h2', { text: 'Jahresauswertung' }), h('p', { class: 'sub', text: 'Tage mit Haken' })), pick,
+      h('div', { class: 'weekbar' },
+        h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Voriges Jahr', onclick: nav(-1) }, icon('back')), h('strong', { text: String(year) }),
+        h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Nächstes Jahr', disabled: year >= new Date().getFullYear(), onclick: nav(1) }, icon('next'))),
+      used.length ? h('div', { class: 'tt marks year' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col', text: 'Punkt' }), h('th', { scope: 'col', text: 'Jahr' }), MONTHS.map((m) => h('th', { scope: 'col', text: m })))),
+        h('tbody', {}, used.map((it) => h('tr', {}, h('th', { scope: 'row', text: it.title }), h('td', { class: 'tod' }, h('strong', { text: String(count(it)) })), MONTHS.map((_, i) => h('td', { text: String(count(it, i) || '–') }))))))) : h('p', { class: 'empty', text: 'Noch keine Punkte angelegt.' }),
+      marks.length ? h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: () => marksCsv(used, marks, year) }, icon('download'), 'Alle Tage für Excel')) : null),
+    h('section', { class: 'card' },
+      h('header', {}, h('h2', { text: 'Punkte zum Abhaken' }), h('p', { class: 'sub', text: 'Gelten für beide Eltern' })),
+      active.length ? h('ul', { class: 'list' }, active.map((it) => {
+        const li = h('li', {}, h('div', { class: 'grow-txt' }, h('strong', { text: it.title })),
+          h('button', { class: 'iconbtn', type: 'button', 'aria-label': it.title + ' umbenennen', onclick: () => renameItem(it, li) }, icon('edit')),
+          h('button', { class: 'iconbtn del', type: 'button', 'aria-label': it.title + ' entfernen', onclick: () => { if (confirm(`"${it.title}" entfernen? Bereits gesetzte Haken bleiben in der Auswertung.`)) act(sb.from('day_items').update({ active: false }).eq('id', it.id)); } }, icon('x')));
+        return li;
+      })) : null, form,
+      h('p', { class: 'note', text: 'Die Haken setzt du im Kalender unter der Woche. Trägst du einen entfernten Punkt mit demselben Namen wieder ein, sind seine alten Haken wieder dabei.' }))));
+}
+
 async function viewCalendar() {
   chrome('Kalender', true);
-  await loadEvents();
   const todayKey = ymd(new Date());
   const days = [...Array(7)].map((_, i) => addDays(week, i));
+  const [, marks] = await Promise.all([loadEvents(), adult() ? marksCard(days) : null]);
   const sel = shown();
 
   const title = h('input', { type: 'text', required: true, placeholder: 'z. B. Zahnarzt Paul', maxlength: 200 });
@@ -2358,6 +2460,7 @@ async function viewCalendar() {
       })),
       h('div', { class: 'btns' }, h('button', { class: 'btn quiet small', type: 'button', onclick: () => { week = mondayOf(new Date()); render(); } }, 'Heute')),
       h('p', { class: 'grp', text: 'Angezeigte Kalender' }), calPick),
+    marks,
     h('section', { class: 'card' }, h('header', {}, h('h2', { text: 'Neuer Termin' })), form)));
 }
 
@@ -2403,7 +2506,7 @@ async function render() {
     if (!session) return onDevice() ? viewOffline() : viewLogin(loginError);
     setStatus('');
     await loadBase();
-    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#chat': viewChat, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart };
+    const V = { '#verwaltung': viewVerwaltung, '#kalender': viewCalendar, '#todo': viewTodo, '#chat': viewChat, '#essen': viewEssen, '#essensplan': viewEssensplan, '#rezepte': viewRezepte, '#truhe': adult() ? () => viewTruhe('truhe') : viewStart, '#vorrat': adult() ? () => viewTruhe('vorrat') : viewStart, '#nummern': viewNummern, '#stundenplan': viewStundenplan, '#aemtchen': viewAemtchen, '#haus': viewHaus, '#geburtstage': viewGeburtstage, '#dokumente': adult() ? viewDokumente : viewStart, '#haken': adult() ? viewHaken : viewStart };
     await (V[location.hash] || viewStart)();
   } catch (err) {
     if (err instanceof NeedGoogle) { chrome('Familienplaner', false); return viewLogin(null, true); }

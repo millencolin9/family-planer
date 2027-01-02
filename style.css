@@ -308,6 +308,20 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; 
 .shop-dlg:not([open]) { display: none; }
 .shop-dlg::backdrop { background: rgb(0 0 0 / .45); }
 
+/* Hakentabelle */
+.marks th[scope="row"] { font-size: .8rem; line-height: 1.2; overflow-wrap: anywhere; }
+.marks th:first-child { width: 29%; }
+.marks th:not(:first-child), .marks td { text-align: center; }
+.marks th small { display: block; font-weight: 400; }
+.marks:not(.year) td { padding: 0; }
+.marks label { display: grid; place-items: center; min-height: 44px; cursor: pointer; }
+.marks input { margin: 0; }
+.marks input:disabled { cursor: default; opacity: .35; }
+.marks.year table { min-width: 620px; }
+.marks.year th:first-child { width: 110px; position: sticky; left: 0; z-index: 1; }
+.marks.year td { font-variant-numeric: tabular-nums; }
+.weekbar .iconbtn:disabled { opacity: .3; cursor: default; }
+
 /* Kundenkarten */
 .t-karten { --tc: var(--c-ki); --tcs: var(--cs-ki); }
 .card-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }

@@ -9,6 +9,7 @@ Statische Web-App (GitHub Pages) mit Supabase als Backend.
 - `.github/workflows/deploy.yml` – deployt bei jedem Push auf `main` zu GitHub Pages
 - `.github/workflows/supabase-ping.yml` – fragt täglich die Datenbank an, damit Supabase das Gratis-Projekt nicht pausiert (Läufe: Repo → Actions → Supabase-Ping)
 - `supabase/migrations/` – Datenbankschema (Mitglieder, Termine, E-Mail-Allowlist) mit Row Level Security. Namen und Adressen werden nur in Supabase gepflegt, nicht im Repo.
+- Hakentabelle: Die Eltern haken im Kalender pro Tag eigene Punkte ab, unter `#haken` gibt es die Jahresauswertung (Tabellen `day_items` und `day_marks`)
 
 ## Einrichtung
 1. Repo → Settings → Pages → Source: **GitHub Actions**
