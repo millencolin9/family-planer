@@ -980,13 +980,13 @@ const SHOP_DEPTS = {
   'Obst und Gemüse': ['🥬', '🍎 Äpfel,🍌 Bananen,🍐 Birnen,🍊 Orangen,🍊 Mandarinen,🍋 Zitronen,🍇 Weintrauben,🍓 Erdbeeren,🫐 Heidelbeeren,🥝 Kiwi,🥔 Erdäpfel,🧅 Zwiebeln,🧄 Knoblauch,🥕 Karotten,🍅 Tomaten,🥒 Gurke,🫑 Paprika,🥬 Salat,🥦 Brokkoli,🥒 Zucchini,🍄 Champignons,🥑 Avocado,🌿 Petersilie,🌿 Schnittlauch,🥬 Lauch,🫚 Ingwer'],
   'Brot und Gebäck': ['🍞', '🍞 Brot,🥖 Semmeln,🥖 Baguette,🥐 Kipferl,🍞 Toastbrot,🫓 Wraps,🥨 Brezen'],
   'Fleisch und Fisch': ['🥩', '🥩 Faschiertes,🍗 Hühnerfilet,🥩 Schnitzel,🥩 Rindfleisch,🥩 Schweinefleisch,🥓 Speck,🥓 Schinken,🌭 Würstel,🥓 Wurst,🌭 Leberkäse,🐟 Lachs,🐟 Fisch'],
-  Kühlregal: ['🥛', '🥛 Milch,🧈 Butter,🥚 Eier,🧀 Käse,🧀 Mozzarella,🧀 Parmesan,🧀 Feta,🧀 Frischkäse,#becher Joghurt,#skyr Skyr,🥛 Topfen,🥛 Schlagobers,🥛 Sauerrahm,🥛 Crème fraîche,🧈 Margarine,🥟 Blätterteig,🥟 Germ'],
+  Kühlregal: ['🥛', '🥛 Milch,🧈 Butter,🥚 Eier,🧀 Käse,🧀 Mozzarella,🧀 Parmesan,🧀 Feta,🧀 Frischkäse,#becher Joghurt,#skyr Skyr,🥛 Topfen,🥛 Schlagobers,🥛 Sauerrahm,🥛 Crème fraîche,🧈 Margarine,🫙 Aufstrich,🥟 Blätterteig,🥟 Germ'],
   Tiefkühl: ['🧊', '🥦 TK Gemüse,🥦 Tiefkühlgemüse,🍕 Pizza,🍟 Pommes,🐟 Fischstäbchen,🥬 Spinat,🟢 Erbsen,🍨 Eis,🧊 Eiswürfel'],
   Vorrat: ['🥫', '🍝 Nudeln,🍝 Spaghetti,🍚 Reis,🌽 Polenta,🌾 Mehl,🧂 Salz,🧂 Pfeffer,🍬 Zucker,🍬 Staubzucker,🧁 Backpulver,🧁 Vanillezucker,🫒 Olivenöl,🌻 Öl,🧴 Essig,🍅 Passata,🍅 Tomatenmark,🍅 Ketchup,🥫 Mayonnaise,🌭 Senf,🌽 Mais,🫘 Bohnen,🫘 Linsen,🐟 Thunfisch,🥥 Kokosmilch,🥣 Müsli,🥣 Haferflocken,🥣 Cornflakes,🍯 Honig,🍓 Marmelade,🍫 Nutella,🍲 Suppenwürfel,🍞 Brösel'],
   'Süßes und Snacks': ['🍫', '🍫 Schokolade,🍪 Kekse,🍬 Gummibärli,🥔 Chips,🥨 Soletti,🥜 Nüsse,🍿 Popcorn,🍫 Müsliriegel'],
   Getränke: ['🥤', '💧 Mineralwasser,🧃 Apfelsaft,🧃 Orangensaft,🧃 Sirup,🥤 Cola,🥤 Limonade,🍺 Bier,🍷 Wein,🥂 Sekt,☕ Kaffee,🍵 Tee,🍫 Kakao'],
-  Drogerie: ['🧴', '🧻 Klopapier,🤧 Taschentücher,🪥 Zahnpasta,🪥 Zahnbürsten,🧴 Shampoo,🧴 Duschgel,🧼 Seife,🧴 Deo,🧴 Creme,🪒 Rasierer,⚪ Wattepads,🩹 Pflaster'],
-  Haushalt: ['🧽', '🧻 Küchenrolle,🧺 Waschmittel,🧺 Weichspüler,🧽 Geschirrspülmittel,🧽 Geschirrspültabs,🧽 Schwämme,🧹 Putzmittel,🗑️ Müllsäcke,🥡 Alufolie,🥡 Backpapier,🥡 Frischhaltefolie,🔋 Batterien,🕯️ Kerzen'],
+  Drogerie: ['🧴', '🧻 Klopapier,🤧 Taschentücher,🪥 Zahnpasta,🪥 Zahnbürsten,🧴 Shampoo,🧴 Duschgel,🧼 Seife,🧴 Deo,🧴 Creme,🪒 Rasierer,W Windeln,⚪ Wattepads,🩹 Pflaster'],
+  Haushalt: ['🧽', '🧻 Küchenrolle,🧺 Waschmittel,🧺 Weichspüler,🧽 Geschirrspülmittel,🧽 Geschirrspültabs,🧽 Schwämme,🧹 Putzmittel,🗑️ Müllsäcke,🥡 Alufolie,🥡 Backpapier,🥡 Frischhaltefolie,🔋 Batterien,🕯️ Kerzen,D Duftspray,🔥 Kohle,🔥 Grillkohle'],
   Sonstiges: ['🛒', ''],
 };
 const shopKey = (name) => name.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -1116,7 +1116,9 @@ function shopSuggest() {
   shopUi.sugg.replaceChildren(...hits.map(([, n]) => h('button', { class: 'chip', type: 'button', onclick: () => shopUi.add(n) }, shopSymEl(shopSym(n), 'chip-sym'), ' ' + n)));
 }
 // Ein eigenes Symbol gewinnt, sonst das aus dem Katalog, sonst das der Abteilung
-const shopSym = (name, dept, sym) => sym || shopFind(name)?.sym || SHOP_DEPTS[dept]?.[0] || SHOP_DEPTS.Sonstiges[0];
+const shopSym = (name, dept, sym) => sym || shopFind(name)?.sym || shopFirst(name);
+// Kein passendes Symbol: der erste Buchstabe, z. B. W für Windeln
+const shopFirst = (name) => (name.match(/\p{L}|\p{N}/u)?.[0] || '?').toUpperCase();
 // Derselbe Artikel auf einer anderen Liste: von dort Symbol und Abteilung übernehmen
 const shopTwin = (name) => shopRows().filter((r) => shopKey(r.name) === shopKey(name)).sort((a, b) => !!b.sym - !!a.sym)[0];
 // Eigene Zeichnungen für das, wofür es kein Emoji gibt; gespeichert als "#name"
@@ -1125,8 +1127,8 @@ const SHOP_ART = {
   '#becher': shopCup('#f48fb1', '<path d="M32 44c-5-3-7-6-6-8.5 1-2.2 4-2.2 6 0 2-2.2 5-2.2 6 0 1 2.5-1 5.5-6 8.5z" fill="#e53950"/><path d="M30 33.5c1-1.5 3-1.5 4 0" stroke="#3c8c3c" stroke-width="2" fill="none" stroke-linecap="round"/>'),
   '#skyr': shopCup('#5b9bd5', '<path d="M19 41c4-3 8-3 13 0s9 3 13 0" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/>'),
 };
-// Symbol als Element: Emoji als Text, eigene Zeichnung als Bild
-const shopSymEl = (s, cls = 'shop-sym') => SHOP_ART[s] ? h('span', { class: cls + ' art', 'aria-hidden': 'true' }, h('img', { src: SHOP_ART[s], alt: '' })) : h('span', { class: cls, 'aria-hidden': 'true', text: s });
+// Symbol als Element: Emoji als Text, eigene Zeichnung als Bild, ein Buchstabe im Kreis
+const shopSymEl = (s, cls = 'shop-sym') => /^[\p{L}\p{N}]$/u.test(s) ? h('span', { class: cls + ' letter', 'aria-hidden': 'true', text: s.toUpperCase() }) : SHOP_ART[s] ? h('span', { class: cls + ' art', 'aria-hidden': 'true' }, h('img', { src: SHOP_ART[s], alt: '' })) : h('span', { class: cls, 'aria-hidden': 'true', text: s });
 const SHOP_SYMS = '#becher #skyr 🥛 🥣 🧀 🧈 🥚 🍶 🫙 🥫 🥦 🥬 🥕 🍅 🥒 🍎 🍌 🍞 🥩 🍗 🐟 🥓 🍝 🍚 🧊 🍕 🍨 🍫 🍪 🥤 🧃 ☕ 🍺 🍷 🧴 🧻 🧽 🧼 👶 🐶 🐱 💊 🌸 🔋'.split(' ');
 function shopTile(r) {
   return h('li', { class: 'shop-item' + (r.open ? '' : ' bought') },
